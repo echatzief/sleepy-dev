@@ -10,12 +10,56 @@ pub mod secrets;
 pub mod state;
 pub mod types;
 
+use std::sync::Arc;
+
+use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_notification::NotificationExt;
+
+use crate::pipeline::EventSink;
+use crate::types::{Run, StageEvent, events};
+
+/// Forwards pipeline events to the webview and macOS notifications.
+struct TauriSink(AppHandle);
+
+impl EventSink for TauriSink {
+    fn run_updated(&self, run: &Run) {
+        if let Err(e) = self.0.emit(events::RUN_UPDATED, run) {
+            tracing::warn!("emitting {}: {e}", events::RUN_UPDATED);
+        }
+    }
+
+    fn stage_event(&self, event: &StageEvent) {
+        if let Err(e) = self.0.emit(events::STAGE_EVENT, event) {
+            tracing::warn!("emitting {}: {e}", events::STAGE_EVENT);
+        }
+    }
+
+    fn notify(&self, title: &str, body: &str) {
+        if let Err(e) = self.0.notification().builder().title(title).body(body).show() {
+            tracing::warn!("showing notification: {e}");
+        }
+    }
+}
+
+fn init_tracing() {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,bollard=warn,hyper=warn,reqwest=warn"));
+    let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    init_tracing();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .setup(|app| {
+            let sink: Arc<dyn EventSink> = Arc::new(TauriSink(app.handle().clone()));
+            let state = tauri::async_runtime::block_on(state::AppState::init(state::data_dir(), sink))?;
+            app.manage(state);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::docker_status,
             commands::prune_images,

@@ -1,0 +1,635 @@
+//! Agent stage execution (planner, implementer, reviewer, PR writer). See the lifecycle in the
+//! module docs of `pipeline`.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::{Context, Result, anyhow, bail};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+use super::artifacts::{self, PrArtifact, Problems, ReportedCommand};
+use super::{Cancelled, EventSink, Orchestrator, Step, rules};
+use crate::db::{Db, NewFinding, NewValidation, RunPatch};
+use crate::prompts::{self, PromptSources, tasks};
+use crate::repo_config::{self, RepoConfig};
+use crate::runtime::{AgentContainerSpec, CONTAINER_WORKSPACE, ImageSpec, Mount, Runtime, Settled, image};
+use crate::state::run_dir;
+use crate::types::*;
+use crate::git;
+
+/// Timeout of one configured validation command.
+const VALIDATION_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// Validation output kept per command.
+const VALIDATION_OUTPUT_KEEP: usize = 16 * 1024;
+
+/// Per-stage event plumbing: live `stage-event`s to the sink, non-delta events persisted in order
+/// by a writer task, last reported usage remembered.
+pub(crate) struct StageCtx {
+    pub run_id: RunId,
+    pub stage_id: Id,
+    sink: Arc<dyn EventSink>,
+    tx: mpsc::UnboundedSender<StageEvent>,
+    writer: tokio::task::JoinHandle<()>,
+    usage: Mutex<Option<Usage>>,
+}
+
+impl StageCtx {
+    pub fn new(run_id: &str, stage_id: Id, sink: Arc<dyn EventSink>, db: Db) -> Self {
+        let (tx, mut rx) = mpsc::unbounded_channel::<StageEvent>();
+        let writer = tokio::spawn(async move {
+            while let Some(ev) = rx.recv().await {
+                if let Err(e) = db.insert_event(&ev).await {
+                    tracing::warn!("persisting stage event: {e:#}");
+                }
+            }
+        });
+        Self { run_id: run_id.to_owned(), stage_id, sink, tx, writer, usage: Mutex::new(None) }
+    }
+
+    pub fn emit(&self, body: StageEventBody) {
+        if let StageEventBody::Usage { usage } = &body {
+            *self.usage.lock().unwrap_or_else(|e| e.into_inner()) = Some(usage.clone());
+        }
+        let ev = StageEvent { run_id: self.run_id.clone(), stage_id: self.stage_id, ts: crate::db::now(), body };
+        self.sink.stage_event(&ev);
+        if !ev.body.is_live_only() {
+            let _ = self.tx.send(ev);
+        }
+    }
+
+    pub fn log(&self, level: &str, message: impl Into<String>) {
+        self.emit(StageEventBody::Log { level: level.into(), message: message.into() });
+    }
+
+    pub fn usage(&self) -> Option<Usage> {
+        self.usage.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Wait until every persisted event is written.
+    pub async fn finish(self) {
+        drop(self.tx);
+        let _ = self.writer.await;
+    }
+}
+
+/// Typed outputs of a stage, persisted after the stage's changes are committed.
+enum Collected {
+    Plan(String),
+    Implementation { summary: String, reported: Option<Vec<ReportedCommand>> },
+    Review { findings: Vec<NewFinding>, summary: String, reported: Option<Vec<ReportedCommand>> },
+    Pr(PrArtifact),
+}
+
+/// Everything an agent stage needs, prepared before the container starts.
+struct Job {
+    role: Role,
+    task: String,
+    /// Artifact files this stage must write (cleared before it starts).
+    expected: Vec<String>,
+    configured_validation: Vec<String>,
+    /// Commit message for kept changes; `None` discards workspace changes.
+    commit_message: Option<String>,
+    /// Feedback text stored with a planner-authored plan version.
+    plan_feedback: Option<String>,
+}
+
+impl Orchestrator {
+    pub(crate) async fn agent_stage(
+        &self,
+        ctx: &StageCtx,
+        step: &Step,
+        model: RoleModel,
+        cancel: &CancellationToken,
+    ) -> Result<Option<String>> {
+        let run = self.db.get_run(&ctx.run_id).await?;
+        let repo = self.db.get_repo(run.repo_id).await?;
+        let settings = self.db.get_settings().await?;
+        let workspace = PathBuf::from(run.workspace_path.as_deref().context("the run has no workspace; retry Prepare")?);
+        let base_sha = run.base_sha.clone().context("the run has no base commit")?;
+        if !workspace.exists() {
+            bail!("the run workspace {} no longer exists", workspace.display());
+        }
+        let rdir = run_dir(&self.data_dir, &run.id);
+        let artifacts_dir = rdir.join("artifacts");
+        let base_config = load_base_config(&rdir)?;
+        let runtime = self.runtime.get().await?;
+
+        let job = self.build_job(&run, &repo, &settings, &base_config, step, &workspace, &base_sha).await?;
+        let image = self.stage_image(ctx, &runtime, &run, &settings, &base_sha, &workspace, cancel).await?;
+
+        // Wait for a container slot.
+        ctx.log("info", format!("waiting for a container slot (limit {})", self.limiter.capacity()));
+        let _permit = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(anyhow!(Cancelled)),
+            p = self.limiter.acquire() => p,
+        };
+
+        let start_sha = git::head_sha(&workspace).await?;
+        self.db.start_stage(ctx.stage_id, Some(start_sha.clone())).await?;
+        self.touch(&run.id).await;
+        ctx.log("info", format!("{} starting at {} with {} ({})", job.role.as_str(), short(&start_sha), model.model, model.thinking));
+
+        std::fs::create_dir_all(&artifacts_dir).with_context(|| format!("creating {}", artifacts_dir.display()))?;
+        for name in &job.expected {
+            let _ = std::fs::remove_file(artifacts_dir.join(name));
+        }
+
+        let pi_dir = rdir.join("pi").join(ctx.stage_id.to_string());
+        let outcome = async {
+            self.pi_auth.prepare_stage_dir(&runtime, &image, &pi_dir).await.context("preparing pi credentials")?;
+            let allowlist = allowlist(&settings, &repo, &base_config);
+            let network = runtime.ensure_run_network(&run.id, &allowlist).await.context("starting the run network")?;
+            let system_prompt = self.system_prompt(&run, &repo, &rdir, job.role).await?;
+            let resources = repo.settings.resources.clone().unwrap_or_else(|| settings.resources.clone());
+            let spec = AgentContainerSpec {
+                run_id: run.id.clone(),
+                stage_id: ctx.stage_id,
+                image: image.clone(),
+                network,
+                workspace: workspace.clone(),
+                artifacts_dir: artifacts_dir.clone(),
+                pi_dir: pi_dir.clone(),
+                extra_mounts: git_mounts(&workspace).await?,
+                model: model.model.clone(),
+                thinking: model.thinking.clone(),
+                system_prompt,
+                cpus: resources.cpus,
+                memory_mb: resources.memory_mb,
+            };
+            let mut container = runtime.start_agent(&spec).await.context("starting the agent container")?;
+            let result = self.converse(ctx, &runtime, &mut container, &job, &artifacts_dir, cancel).await;
+            if ctx.usage().is_none()
+                && let Ok(Ok(usage)) = tokio::time::timeout(Duration::from_secs(5), container.pi.session_stats()).await
+            {
+                // Cancelled or failed before settling: still account for what was spent.
+                ctx.emit(StageEventBody::Usage { usage });
+            }
+            if let Some(usage) = ctx.usage()
+                && let Err(e) = self.db.set_stage_usage(ctx.stage_id, &usage).await
+            {
+                tracing::warn!("recording stage usage: {e:#}");
+            }
+            let crate::runtime::AgentContainer { container_id, pi } = container;
+            let _ = tokio::time::timeout(Duration::from_secs(5), pi.shutdown()).await;
+            if let Err(e) = runtime.remove_container(&container_id).await {
+                tracing::warn!("removing agent container {container_id}: {e:#}");
+            }
+            result
+        }
+        .await;
+        if pi_dir.exists() {
+            if let Err(e) = self.pi_auth.writeback(&pi_dir).await {
+                tracing::warn!("pi credential writeback: {e:#}");
+            }
+            if let Err(e) = std::fs::remove_dir_all(&pi_dir) {
+                tracing::warn!("removing {}: {e}", pi_dir.display());
+            }
+        }
+        let collected = outcome?;
+
+        // Keep or discard the workspace changes.
+        let end_sha = match &job.commit_message {
+            Some(message) => match git::commit_all(&workspace, message).await? {
+                Some(sha) => {
+                    ctx.log("info", format!("committed {}", short(&sha)));
+                    sha
+                }
+                None => {
+                    ctx.log("info", "no changes to commit");
+                    start_sha.clone()
+                }
+            },
+            None => {
+                if !git::diff_text(&workspace, &start_sha).await?.trim().is_empty() {
+                    ctx.log("warn", format!("discarding workspace changes made by the {}", job.role.as_str()));
+                }
+                git::reset_hard(&workspace, &start_sha).await?;
+                start_sha.clone()
+            }
+        };
+        self.persist(ctx, step, &job, collected).await?;
+        Ok(Some(end_sha))
+    }
+
+    /// Prompt, artifact check (+ one fix-up prompt), validation.
+    async fn converse(
+        &self,
+        ctx: &StageCtx,
+        runtime: &Runtime,
+        container: &mut crate::runtime::AgentContainer,
+        job: &Job,
+        artifacts_dir: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<Collected> {
+        let mut on_event = |body: StageEventBody| ctx.emit(body);
+        settle(container.pi.prompt_and_wait(&job.task, cancel, &mut on_event).await?)?;
+        let collected = match collect(job, artifacts_dir) {
+            Ok(c) => c,
+            Err(problems) => {
+                ctx.log("warn", format!("output files invalid, asking the agent to fix them:\n{}", problems.join("\n")));
+                let fix = tasks::artifact_fix_message(&problems);
+                settle(container.pi.prompt_and_wait(&fix, cancel, &mut on_event).await?)?;
+                collect(job, artifacts_dir).map_err(|problems| {
+                    anyhow!("the agent did not produce valid output files:\n{}", problems.join("\n"))
+                })?
+            }
+        };
+        for command in &job.configured_validation {
+            ctx.log("info", format!("validation: running `{command}`"));
+            let result = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return Err(anyhow!(Cancelled)),
+                r = runtime.exec(&container.container_id, command, VALIDATION_TIMEOUT) => r?,
+            };
+            let mut output = result.output;
+            if result.timed_out {
+                output.push_str(&format!("\n[timed out after {} minutes]", VALIDATION_TIMEOUT.as_secs() / 60));
+            }
+            let output = tail(&output, VALIDATION_OUTPUT_KEEP).to_owned();
+            let level = if result.exit_code == 0 { "info" } else { "warn" };
+            ctx.log(level, format!("validation: `{command}` exited with {}", result.exit_code));
+            let v = NewValidation { command: command.clone(), source: "configured".into(), exit_code: result.exit_code, output };
+            self.db.insert_validation(&ctx.run_id, ctx.stage_id, v).await?;
+        }
+        Ok(collected)
+    }
+
+    /// Store stage results that only count once the stage succeeded.
+    async fn persist(&self, ctx: &StageCtx, step: &Step, job: &Job, collected: Collected) -> Result<()> {
+        let record_reported = |reported: Option<Vec<ReportedCommand>>| async move {
+            for c in reported.unwrap_or_default() {
+                let v = NewValidation {
+                    command: c.command,
+                    source: "agent".into(),
+                    exit_code: c.exit_code,
+                    output: "(reported by the agent)".into(),
+                };
+                self.db.insert_validation(&ctx.run_id, ctx.stage_id, v).await?;
+            }
+            anyhow::Ok(())
+        };
+        match collected {
+            Collected::Plan(plan) => {
+                let pv = self.db.insert_plan_version(&ctx.run_id, plan, PlanAuthor::Planner, job.plan_feedback.clone()).await?;
+                ctx.log("info", format!("plan version {} saved", pv.version));
+            }
+            Collected::Implementation { summary, reported } => {
+                ctx.log("summary", summary);
+                record_reported(reported).await?;
+            }
+            Collected::Review { findings, summary, reported } => {
+                let Step::Reviewer(pass) = step else { bail!("review output from a non-review stage") };
+                let counts = |s: FindingStatus| findings.iter().filter(|f| f.status == s).count();
+                ctx.log(
+                    "info",
+                    format!(
+                        "pass {pass}: {} finding(s) — {} fixed, {} dismissed, {} open",
+                        findings.len(),
+                        counts(FindingStatus::Fixed),
+                        counts(FindingStatus::Dismissed),
+                        counts(FindingStatus::Open)
+                    ),
+                );
+                self.db.insert_findings(&ctx.run_id, ctx.stage_id, *pass, findings).await?;
+                ctx.log("summary", summary);
+                record_reported(reported).await?;
+            }
+            Collected::Pr(pr) => {
+                let patch = RunPatch { pr_title: Some(pr.title), pr_body: Some(pr.body), ..Default::default() };
+                self.db.update_run(&ctx.run_id, patch).await?;
+            }
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn build_job(
+        &self,
+        run: &Run,
+        repo: &Repo,
+        settings: &GlobalSettings,
+        base_config: &RepoConfig,
+        step: &Step,
+        workspace: &Path,
+        base_sha: &str,
+    ) -> Result<Job> {
+        let ctx = tasks::RunContext {
+            title: run.title.clone(),
+            prompt: run.prompt.clone(),
+            base_branch: run.base_branch.clone(),
+            base_sha: base_sha.to_owned(),
+            branch: run.branch.clone(),
+        };
+        let validation = validation_commands(repo, base_config);
+        let label = step.label();
+        let commit = Some(format!("jobless-developer: {label} (run {})", run.id));
+        let current_diff = || async {
+            let diff = git::diff_text(workspace, base_sha).await?;
+            anyhow::Ok(Some(diff).filter(|d| !d.trim().is_empty()))
+        };
+        let plan = || async {
+            self.db.latest_plan(&run.id).await?.map(|p| p.content).context("the run has no plan")
+        };
+        let feedback = |id: Option<Id>| async move {
+            match id {
+                Some(id) => self.db.get_feedback(id).await.map(Some),
+                None => Ok(None),
+            }
+        };
+        Ok(match step {
+            Step::Planner(params) => {
+                let change_feedback = feedback(params.change_feedback_id).await?;
+                let input = tasks::PlannerInput {
+                    previous_plan: self.db.latest_plan(&run.id).await?.map(|p| p.content),
+                    plan_feedback: params.plan_feedback.clone(),
+                    diff: current_diff().await?,
+                    change_feedback: change_feedback.clone(),
+                };
+                Job {
+                    role: Role::Planner,
+                    task: tasks::planner_task(&ctx, &input),
+                    expected: vec![tasks::PLAN_FILE.into()],
+                    configured_validation: Vec::new(),
+                    commit_message: None,
+                    plan_feedback: params.plan_feedback.clone().or_else(|| change_feedback.map(|f| feedback_text(&f))),
+                }
+            }
+            Step::Implementer(params) => {
+                let input = tasks::ImplementerInput {
+                    plan: plan().await?,
+                    change_feedback: feedback(params.change_feedback_id).await?,
+                    diff: current_diff().await?,
+                    validation_commands: validation.clone(),
+                };
+                let mut expected = vec![tasks::IMPLEMENTATION_SUMMARY_FILE.to_owned()];
+                if validation.is_empty() {
+                    expected.push(tasks::VALIDATION_COMMANDS_FILE.into());
+                }
+                Job {
+                    role: Role::Implementer,
+                    task: tasks::implementer_task(&ctx, &input),
+                    expected,
+                    configured_validation: validation,
+                    commit_message: commit,
+                    plan_feedback: None,
+                }
+            }
+            Step::Reviewer(pass) => {
+                let (previous_findings, validation_failures, change_feedback) = self.review_context(&run.id, *pass).await?;
+                let input = tasks::ReviewerInput {
+                    plan: plan().await?,
+                    pass: *pass,
+                    max_passes: rules::effective_max_passes(settings, repo, run).max(*pass),
+                    diff: current_diff().await?.unwrap_or_default(),
+                    previous_findings,
+                    validation_failures,
+                    change_feedback,
+                    validation_commands: validation.clone(),
+                };
+                let mut expected = vec![tasks::findings_file(*pass), tasks::review_summary_file(*pass)];
+                if validation.is_empty() {
+                    expected.push(tasks::VALIDATION_COMMANDS_FILE.into());
+                }
+                Job {
+                    role: Role::Reviewer,
+                    task: tasks::reviewer_task(&ctx, &input),
+                    expected,
+                    configured_validation: validation,
+                    commit_message: commit,
+                    plan_feedback: None,
+                }
+            }
+            Step::PrWriter => {
+                let (open_findings, validations) = self.pr_context(&run.id).await?;
+                let input = tasks::PrWriterInput {
+                    plan: plan().await?,
+                    diff: current_diff().await?.unwrap_or_default(),
+                    open_findings,
+                    validations,
+                };
+                Job {
+                    role: Role::PrWriter,
+                    task: tasks::pr_writer_task(&ctx, &input),
+                    expected: vec![tasks::PR_FILE.into()],
+                    configured_validation: Vec::new(),
+                    commit_message: None,
+                    plan_feedback: None,
+                }
+            }
+            Step::Prepare | Step::Push => bail!("{step:?} is not an agent stage"),
+        })
+    }
+
+    /// Succeeded stages of the current review loop (after the last successful implementer stage).
+    async fn review_loop(&self, run_id: &str) -> Result<(Option<Stage>, Vec<Stage>)> {
+        let stages = self.db.list_stages(run_id).await?;
+        let ok = |s: &&Stage| s.status == StageStatus::Succeeded;
+        let implementer_idx = stages.iter().rposition(|s| s.kind == StageKind::Implementer && s.status == StageStatus::Succeeded);
+        let implementer = implementer_idx.map(|i| stages[i].clone());
+        let start = implementer_idx.map_or(0, |i| i + 1);
+        let passes = stages[start..].iter().filter(ok).filter(|s| s.kind == StageKind::Reviewer).cloned().collect();
+        Ok((implementer, passes))
+    }
+
+    /// Earlier findings in this loop, failed checks of the previous stage, latest change feedback.
+    async fn review_context(
+        &self,
+        run_id: &str,
+        pass: u32,
+    ) -> Result<(Vec<Finding>, Vec<ValidationResult>, Option<ChangeFeedback>)> {
+        let (implementer, passes) = self.review_loop(run_id).await?;
+        let earlier: Vec<&Stage> = passes.iter().filter(|s| s.iteration < pass).collect();
+        let mut findings = Vec::new();
+        for s in &earlier {
+            findings.extend(self.db.stage_findings(s.id).await?);
+        }
+        let previous = earlier.iter().rev().find(|s| s.iteration == pass - 1).copied().or(implementer.as_ref());
+        let failures = match previous {
+            Some(s) => self.db.stage_validations(s.id).await?.into_iter().filter(|v| !v.ok).collect(),
+            None => Vec::new(),
+        };
+        let change_feedback = match &implementer {
+            Some(s) => match self.db.stage_params(s.id).await?.change_feedback_id {
+                Some(id) => Some(self.db.get_feedback(id).await?),
+                None => None,
+            },
+            None => None,
+        };
+        Ok((findings, failures, change_feedback))
+    }
+
+    /// Open findings of the last review pass and the latest validation results.
+    async fn pr_context(&self, run_id: &str) -> Result<(Vec<Finding>, Vec<ValidationResult>)> {
+        let (implementer, passes) = self.review_loop(run_id).await?;
+        let open = match passes.last() {
+            Some(s) => self.db.stage_findings(s.id).await?.into_iter().filter(|f| f.status == FindingStatus::Open).collect(),
+            None => Vec::new(),
+        };
+        let validations = match passes.last().or(implementer.as_ref()) {
+            Some(s) => self.db.stage_validations(s.id).await?,
+            None => Vec::new(),
+        };
+        Ok((open, validations))
+    }
+
+    async fn system_prompt(&self, run: &Run, repo: &Repo, rdir: &Path, role: Role) -> Result<String> {
+        let sources = PromptSources {
+            run_override: prompts::run_override(&run.overrides.prompts, role).map(str::to_owned),
+            repo_file: repo_config::prompt_override(&rdir.join("base"), role)?,
+            repo_stored: self.db.latest_prompt(role, PromptScope::Repo, Some(repo.id)).await?,
+            global_stored: self.db.latest_prompt(role, PromptScope::Global, None).await?,
+        };
+        Ok(prompts::resolve_system_prompt(role, sources))
+    }
+
+    /// The run's agent image; rebuilt from an export of the base commit if it was removed.
+    #[allow(clippy::too_many_arguments)]
+    async fn stage_image(
+        &self,
+        ctx: &StageCtx,
+        runtime: &Runtime,
+        run: &Run,
+        settings: &GlobalSettings,
+        base_sha: &str,
+        workspace: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<String> {
+        if let Some(tag) = self.db.run_image(&run.id).await?
+            && image::image_id(&runtime.docker, &tag).await?.is_some()
+        {
+            return Ok(tag);
+        }
+        ctx.log("warn", "the run's agent image is missing; rebuilding it from the base commit");
+        let src = run_dir(&self.data_dir, &run.id).join("image-src");
+        super::workspace::export_commit(workspace, base_sha, &src).await?;
+        let log = |line: String| ctx.log("info", line);
+        let spec = ImageSpec { workspace: src.clone(), pi_version: settings.pi_version.clone() };
+        let result = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(anyhow!(Cancelled)),
+            r = runtime.ensure_agent_image(&spec, &log) => r,
+        };
+        let _ = std::fs::remove_dir_all(&src);
+        let tag = result?;
+        self.db.update_run(&run.id, RunPatch { image: Some(tag.clone()), ..Default::default() }).await?;
+        Ok(tag)
+    }
+}
+
+fn settle(settled: Settled) -> Result<()> {
+    match settled {
+        Settled::Completed => Ok(()),
+        Settled::Cancelled => Err(anyhow!(Cancelled)),
+        Settled::Aborted => bail!("the agent run was aborted"),
+    }
+}
+
+/// Validate this job's artifacts, gathering every problem.
+fn collect(job: &Job, dir: &Path) -> Result<Collected, Problems> {
+    let reported = |problems: &mut Problems| -> Option<Vec<ReportedCommand>> {
+        if !job.configured_validation.is_empty() {
+            return None;
+        }
+        let name = tasks::VALIDATION_COMMANDS_FILE;
+        match artifacts::read(dir, name).and_then(|t| artifacts::parse_validation_commands(name, &t)) {
+            Ok(c) => Some(c),
+            Err(p) => {
+                problems.extend(p);
+                None
+            }
+        }
+    };
+    let mut problems = Problems::new();
+    let collected = match job.role {
+        Role::Planner => artifacts::markdown(dir, tasks::PLAN_FILE).map(Collected::Plan).map_err(|p| problems.extend(p)).ok(),
+        Role::Implementer => {
+            let summary = artifacts::markdown(dir, tasks::IMPLEMENTATION_SUMMARY_FILE).map_err(|p| problems.extend(p)).ok();
+            let reported = reported(&mut problems);
+            summary.map(|summary| Collected::Implementation { summary, reported })
+        }
+        Role::Reviewer => {
+            let pass_files = job.expected.iter().find(|n| n.starts_with("findings-pass-")).cloned().unwrap_or_default();
+            let summary_file = job.expected.iter().find(|n| n.starts_with("review-summary-pass-")).cloned().unwrap_or_default();
+            let findings = artifacts::read(dir, &pass_files)
+                .and_then(|t| artifacts::parse_findings(&pass_files, &t))
+                .map_err(|p| problems.extend(p))
+                .ok();
+            let summary = artifacts::markdown(dir, &summary_file).map_err(|p| problems.extend(p)).ok();
+            let reported = reported(&mut problems);
+            match (findings, summary) {
+                (Some(findings), Some(summary)) => Some(Collected::Review { findings, summary, reported }),
+                _ => None,
+            }
+        }
+        Role::PrWriter => artifacts::read(dir, tasks::PR_FILE)
+            .and_then(|t| artifacts::parse_pr(tasks::PR_FILE, &t))
+            .map(Collected::Pr)
+            .map_err(|p| problems.extend(p))
+            .ok(),
+    };
+    match collected {
+        Some(c) if problems.is_empty() => Ok(c),
+        _ => Err(problems),
+    }
+}
+
+/// Repo-settings ∪ config.toml validation commands, in order, deduplicated.
+fn validation_commands(repo: &Repo, config: &RepoConfig) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for c in repo.settings.validation_commands.iter().chain(&config.validation_commands) {
+        let c = c.trim();
+        if !c.is_empty() && !out.iter().any(|o| o == c) {
+            out.push(c.to_owned());
+        }
+    }
+    out
+}
+
+fn allowlist(settings: &GlobalSettings, repo: &Repo, config: &RepoConfig) -> Vec<String> {
+    settings.default_allowlist.iter().chain(&repo.settings.allowlist).chain(&config.network_allow).cloned().collect()
+}
+
+pub(crate) fn load_base_config(rdir: &Path) -> Result<RepoConfig> {
+    repo_config::load(&rdir.join("base"))
+}
+
+/// Read-only git metadata: the workspace's `.git` (dir for clones, file for worktrees) and, for
+/// worktrees, the repo's common dir at its identical host path.
+async fn git_mounts(workspace: &Path) -> Result<Vec<Mount>> {
+    let mut mounts = vec![Mount { host: workspace.join(".git"), container: format!("{CONTAINER_WORKSPACE}/.git"), read_only: true }];
+    // Mount at the path git reports (the one recorded in the worktree's `.git` file); compare
+    // canonical paths to tell clones (common dir inside the workspace) from worktrees.
+    let common = git::common_dir(workspace).await?;
+    let canonical = common.canonicalize().unwrap_or_else(|_| common.clone());
+    let ws = workspace.canonicalize().unwrap_or_else(|_| workspace.to_path_buf());
+    if !canonical.starts_with(&ws) {
+        mounts.push(Mount { host: canonical, container: common.to_string_lossy().into_owned(), read_only: true });
+    }
+    Ok(mounts)
+}
+
+fn feedback_text(fb: &ChangeFeedback) -> String {
+    let mut s = fb.summary.clone();
+    for c in &fb.comments {
+        if !s.is_empty() {
+            s.push('\n');
+        }
+        s.push_str(&format!("{}:{}: {}", c.file, c.line, c.body.trim()));
+    }
+    s
+}
+
+fn short(sha: &str) -> &str {
+    &sha[..sha.len().min(10)]
+}
+
+fn tail(s: &str, max: usize) -> &str {
+    let mut start = s.len().saturating_sub(max);
+    while !s.is_char_boundary(start) {
+        start += 1;
+    }
+    &s[start..]
+}
