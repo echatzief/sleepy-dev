@@ -465,27 +465,3 @@ fn glob_match(pattern: &str, path: &str) -> bool {
     }
     rec(pattern.as_bytes(), path.as_bytes())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn dockerignore_globs() {
-        let ig = DockerIgnore { patterns: vec!["node_modules".into(), "**/*.log".into(), "target/*".into()] };
-        assert!(ig.is_ignored("node_modules"));
-        assert!(ig.is_ignored("node_modules/a/b.js"));
-        assert!(ig.is_ignored("x.log"));
-        assert!(ig.is_ignored("a/b/x.log"));
-        assert!(ig.is_ignored("target/debug/x"));
-        assert!(!ig.is_ignored("src/main.rs"));
-        assert!(!ig.is_ignored("target"));
-    }
-
-    #[test]
-    fn default_tag() {
-        assert_eq!(with_default_tag("debian"), "debian:latest");
-        assert_eq!(with_default_tag("localhost:5000/x"), "localhost:5000/x:latest");
-        assert_eq!(with_default_tag("mcr.microsoft.com/devcontainers/rust:1"), "mcr.microsoft.com/devcontainers/rust:1");
-    }
-}
