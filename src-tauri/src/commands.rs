@@ -413,26 +413,30 @@ impl AppState {
                 if existing.iter().any(|r| r.kind == RepoKind::Remote && r.remote_url.as_deref() == Some(url)) {
                     bail!("{url} is already added");
                 }
-                let account = match chosen {
-                    Some(a) => a,
-                    None => accounts
-                        .iter()
-                        .find(|a| githost::matches_account(a, url))
-                        .cloned()
-                        .with_context(|| format!("no host account for {}; add one first", parsed.host))?,
+                let account = match chosen.or_else(|| accounts.iter().find(|a| githost::matches_account(a, url)).cloned()) {
+                    Some(a) => {
+                        if !githost::matches_account(&a, url) {
+                            bail!("{url} does not belong to host account {} ({})", a.label, a.base_url);
+                        }
+                        Some(a)
+                    }
+                    // SSH remotes clone over the user's SSH keys; a host account is only needed to
+                    // open PRs and can be added later. HTTP(S) remotes need a token now.
+                    None if git::is_ssh_like(url) => None,
+                    None => bail!("no host account for {}; add one first", parsed.host),
                 };
-                if !githost::matches_account(&account, url) {
-                    bail!("{url} does not belong to host account {} ({})", account.label, account.base_url);
-                }
-                let auth = git_auth(&account).await?;
-                let branches = git::remote_branches(url, Some(&auth)).await?;
+                let auth = match &account {
+                    Some(a) => Some(git_auth(a).await?),
+                    None => None,
+                };
+                let branches = git::remote_branches(url, auth.as_ref()).await?;
                 Repo {
                     id: 0,
                     name: repo_name(input.name.as_deref(), || parsed.path.rsplit('/').next().map(str::to_owned)),
                     kind: RepoKind::Remote,
                     local_path: None,
                     remote_url: Some(url.to_owned()),
-                    host_account_id: Some(account.id),
+                    host_account_id: account.map(|a| a.id),
                     default_branch: branches.default_branch,
                     settings: RepoSettings::default(),
                     created_at: String::new(),
@@ -475,7 +479,8 @@ impl AppState {
             None => None,
         };
         match (repo.kind, &account, repo.remote_url.as_deref()) {
-            (RepoKind::Remote, None, _) => bail!("remote repos need a host account"),
+            (RepoKind::Remote, None, Some(url)) if !git::is_ssh_like(url) => bail!("this remote repo needs a host account"),
+            (RepoKind::Remote, None, None) => bail!("remote repo has no URL"),
             (RepoKind::Remote, Some(_), None) => bail!("remote repo has no URL"),
             (_, Some(a), Some(url)) if !githost::matches_account(a, url) => {
                 bail!("{url} does not belong to host account {} ({})", a.label, a.base_url)

@@ -139,16 +139,34 @@ pub async fn remove_worktree(repo: &Path, workspace: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Transport URL for a git network operation and the auth to attach to it.
+///
+/// SSH (`git@host:…`, `ssh://`) and `git://` remotes use their native transport over the user's
+/// SSH keys/agent; the host-account token is for the web API only and is never attached. HTTP(S)
+/// remotes use the token via `Authorization: Basic` when one is given, and are otherwise fetched
+/// anonymously.
+fn transport<'a>(url: &str, auth: Option<&'a GitAuth>) -> (String, Option<&'a GitAuth>) {
+    match parse_remote_url(url) {
+        Some(u) if matches!(u.scheme, RemoteScheme::Ssh | RemoteScheme::Git) => (url.to_string(), None),
+        _ => match auth {
+            Some(_) => (https_remote_url(url).unwrap_or_else(|_| url.to_string()), auth),
+            None => (url.to_string(), None),
+        },
+    }
+}
+
+/// Whether `url` is an SSH/`git://` remote (cloned over the user's SSH keys rather than a token).
+pub fn is_ssh_like(url: &str) -> bool {
+    parse_remote_url(url).is_some_and(|u| matches!(u.scheme, RemoteScheme::Ssh | RemoteScheme::Git))
+}
+
 /// Clone `url` into `workspace`, check out `base_ref`, create `branch`; returns base commit sha.
 ///
-/// With `auth`, SSH-style URLs are cloned over HTTPS (the token only works there); `origin` is
+/// SSH-style URLs clone over SSH (the user's keys); HTTP(S) URLs use `auth`'s token. `origin` is
 /// always left pointing at the plain `url` as given.
 pub async fn clone_remote(url: &str, auth: Option<&GitAuth>, workspace: &Path, branch: &str, base_ref: &str) -> Result<String> {
     ensure_parent(workspace)?;
-    let fetch_url = match auth {
-        Some(_) => https_remote_url(url).unwrap_or_else(|_| url.to_string()),
-        None => url.to_string(),
-    };
+    let (fetch_url, auth) = transport(url, auth);
     let cwd = workspace.parent().map(Path::to_path_buf).unwrap_or_else(std::env::temp_dir);
     Git::new(&cwd)
         .auth(&fetch_url, auth)
@@ -172,10 +190,7 @@ pub async fn clone_remote(url: &str, auth: Option<&GitAuth>, workspace: &Path, b
 
 /// `git ls-remote --symref` default branch and branch names of a remote URL.
 pub async fn remote_branches(url: &str, auth: Option<&GitAuth>) -> Result<BranchList> {
-    let fetch_url = match auth {
-        Some(_) => https_remote_url(url).unwrap_or_else(|_| url.to_string()),
-        None => url.to_string(),
-    };
+    let (fetch_url, auth) = transport(url, auth);
     let out = Git::new(&std::env::temp_dir())
         .auth(&fetch_url, auth)
         .args(["ls-remote", "--symref", "--", &fetch_url, "HEAD", "refs/heads/*"])
@@ -298,12 +313,13 @@ pub async fn diff_text(workspace: &Path, base_sha: &str) -> Result<String> {
         .with_context(|| format!("diffing working tree against {base_sha}"))
 }
 
-/// Push `branch` to `remote_url` over HTTPS (SSH remote URLs are converted) with `auth`.
+/// Push `branch` to `remote_url`. SSH remotes push over the user's SSH keys; HTTP(S) remotes use
+/// `auth`'s token.
 pub async fn push(workspace: &Path, remote_url: &str, branch: &str, auth: &GitAuth) -> Result<()> {
-    let url = https_remote_url(remote_url)?;
+    let (url, auth) = transport(remote_url, Some(auth));
     let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
     Git::new(workspace)
-        .auth(&url, Some(auth))
+        .auth(&url, auth)
         .no_hooks()
         .args(["push", "--no-verify", "--porcelain", "--", &url, &refspec])
         .run()
@@ -1092,6 +1108,26 @@ Binary files a/with space and /dev/null differ
         assert_eq!(https_remote_url("https://git.corp:8443/g/p.git").unwrap(), "https://git.corp:8443/g/p.git");
         assert!(https_remote_url("/local/repo").is_err());
         assert!(https_remote_url("https://github.com/").is_err());
+    }
+
+    #[test]
+    fn transport_follows_scheme() {
+        let auth = GitAuth { username: "x".into(), token: "t".into() };
+        // SSH/git remotes keep their URL and never attach the token, even when one is available.
+        for ssh in ["git@github.com:o/r.git", "ssh://git@github.com/o/r.git", "git://github.com/o/r.git"] {
+            assert!(is_ssh_like(ssh));
+            let (url, a) = transport(ssh, Some(&auth));
+            assert_eq!(url, ssh);
+            assert!(a.is_none());
+        }
+        // HTTP(S) remotes normalise to HTTPS and attach the token when given.
+        assert!(!is_ssh_like("https://github.com/o/r.git"));
+        let (url, a) = transport("https://github.com/o/r", Some(&auth));
+        assert_eq!(url, "https://github.com/o/r.git");
+        assert!(a.is_some());
+        let (url, a) = transport("https://github.com/o/r", None);
+        assert_eq!(url, "https://github.com/o/r");
+        assert!(a.is_none());
     }
 
     #[test]
