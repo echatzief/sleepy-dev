@@ -28,6 +28,7 @@ import {
   type RunDetail,
   type RunId,
   type StageEvent,
+  type StagePartial,
 } from "./types";
 
 interface CallOptions {
@@ -58,6 +59,7 @@ export const api = {
     call<PromptVersion[]>("list_prompt_versions", { role, scope, repoId }),
   savePrompt: (role: Role, scope: PromptScope, repoId: Id | null, content: string) =>
     call<PromptVersion>("save_prompt", { role, scope, repoId, content }),
+  deleteRepoPrompts: (role: Role, repoId: Id) => call<void>("delete_repo_prompts", { role, repoId }),
   listModels: (refresh: boolean, opts?: CallOptions) => call<ModelInfo[]>("list_models", { refresh }, opts),
 
   // host accounts
@@ -69,6 +71,8 @@ export const api = {
   listRepos: () => call<Repo[]>("list_repos"),
   addRepo: (input: AddRepoInput) => call<Repo>("add_repo", { input }),
   updateRepoSettings: (id: Id, settings: RepoSettings) => call<Repo>("update_repo_settings", { id, settings }),
+  updateRepoHostAccount: (id: Id, hostAccountId: Id | null) =>
+    call<Repo>("update_repo_host_account", { id, hostAccountId }),
   deleteRepo: (id: Id) => call<void>("delete_repo", { id }),
   listBranches: (repoId: Id) => call<BranchList>("list_branches", { repoId }),
 
@@ -77,6 +81,7 @@ export const api = {
   listRuns: () => call<Run[]>("list_runs"),
   getRun: (runId: RunId) => call<RunDetail>("get_run", { runId }),
   getStageEvents: (stageId: Id) => call<StageEvent[]>("get_stage_events", { stageId }),
+  getStagePartial: (stageId: Id) => call<StagePartial>("get_stage_partial", { stageId }),
   approvePlan: (runId: RunId) => call<void>("approve_plan", { runId }),
   editPlan: (runId: RunId, content: string) => call<PlanVersion>("edit_plan", { runId, content }),
   planFeedback: (runId: RunId, feedback: string) => call<void>("plan_feedback", { runId, feedback }),

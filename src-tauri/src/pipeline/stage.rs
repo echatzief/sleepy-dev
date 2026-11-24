@@ -1,6 +1,7 @@
 //! Agent stage execution (planner, implementer, reviewer, PR writer). See the lifecycle in the
 //! module docs of `pipeline`.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -24,39 +25,64 @@ const VALIDATION_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// Validation output kept per command.
 const VALIDATION_OUTPUT_KEEP: usize = 16 * 1024;
 
-/// Per-stage event plumbing: live `stage-event`s to the sink, non-delta events persisted in order
-/// by a writer task, last reported usage remembered.
+/// In-progress assistant text/thinking of each running stage (see `StagePartial`).
+pub(crate) type Partials = Arc<Mutex<HashMap<Id, StagePartial>>>;
+
+/// Per-stage event plumbing. `emit` queues events in order to a writer task, which assigns each
+/// its `seq`, persists non-delta events, updates the stage's `StagePartial` and only then sends
+/// it to the sink, so a UI that subscribes before reading `get_stage_partial` and
+/// `get_stage_events` can merge them with live events by `seq` without gaps or duplicates.
+/// The last reported usage is remembered.
 pub(crate) struct StageCtx {
     pub run_id: RunId,
     pub stage_id: Id,
-    sink: Arc<dyn EventSink>,
-    tx: mpsc::UnboundedSender<StageEvent>,
+    tx: mpsc::UnboundedSender<(String, StageEventBody)>,
     writer: tokio::task::JoinHandle<()>,
     usage: Mutex<Option<Usage>>,
 }
 
 impl StageCtx {
-    pub fn new(run_id: &str, stage_id: Id, sink: Arc<dyn EventSink>, db: Db) -> Self {
-        let (tx, mut rx) = mpsc::unbounded_channel::<StageEvent>();
+    pub fn new(run_id: &str, stage_id: Id, sink: Arc<dyn EventSink>, db: Db, partials: Partials) -> Self {
+        lock(&partials).insert(stage_id, StagePartial { seq: db.last_event_seq(), ..Default::default() });
+        let (tx, mut rx) = mpsc::unbounded_channel::<(String, StageEventBody)>();
+        let run = run_id.to_owned();
         let writer = tokio::spawn(async move {
-            while let Some(ev) = rx.recv().await {
-                if let Err(e) = db.insert_event(&ev).await {
+            while let Some((ts, body)) = rx.recv().await {
+                let ev = StageEvent { seq: db.next_event_seq(), run_id: run.clone(), stage_id, ts, body };
+                if !ev.body.is_live_only()
+                    && let Err(e) = db.insert_event(&ev).await
+                {
                     tracing::warn!("persisting stage event: {e:#}");
                 }
+                if let Some(p) = lock(&partials).get_mut(&stage_id) {
+                    p.seq = ev.seq;
+                    match &ev.body {
+                        StageEventBody::TextDelta { delta } => p.text.push_str(delta),
+                        StageEventBody::ThinkingDelta { delta } => p.thinking.push_str(delta),
+                        // The message ended (completed, a tool call follows, or a model error).
+                        StageEventBody::AssistantText { .. } | StageEventBody::ToolStart { .. } => {
+                            p.text.clear();
+                            p.thinking.clear();
+                        }
+                        StageEventBody::Log { level, .. } if level == "error" => {
+                            p.text.clear();
+                            p.thinking.clear();
+                        }
+                        _ => {}
+                    }
+                }
+                sink.stage_event(&ev);
             }
+            lock(&partials).remove(&stage_id);
         });
-        Self { run_id: run_id.to_owned(), stage_id, sink, tx, writer, usage: Mutex::new(None) }
+        Self { run_id: run_id.to_owned(), stage_id, tx, writer, usage: Mutex::new(None) }
     }
 
     pub fn emit(&self, body: StageEventBody) {
         if let StageEventBody::Usage { usage } = &body {
             *self.usage.lock().unwrap_or_else(|e| e.into_inner()) = Some(usage.clone());
         }
-        let ev = StageEvent { run_id: self.run_id.clone(), stage_id: self.stage_id, ts: crate::db::now(), body };
-        self.sink.stage_event(&ev);
-        if !ev.body.is_live_only() {
-            let _ = self.tx.send(ev);
-        }
+        let _ = self.tx.send((crate::db::now(), body));
     }
 
     pub fn log(&self, level: &str, message: impl Into<String>) {
@@ -67,11 +93,15 @@ impl StageCtx {
         self.usage.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// Wait until every persisted event is written.
+    /// Wait until every event is persisted and sent.
     pub async fn finish(self) {
         drop(self.tx);
         let _ = self.writer.await;
     }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Typed outputs of a stage, persisted after the stage's changes are committed.

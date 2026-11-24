@@ -128,34 +128,54 @@
     version++;
   }
 
+  /** Seed the in-progress message (streamed before this log was opened). */
+  function applyPartial(thinking: string, text: string) {
+    if (thinking) blocks.push({ t: "thinking", key: nextKey++, text: thinking, streaming: !text });
+    if (text) blocks.push({ t: "assistant", key: nextKey++, text, streaming: true });
+    version++;
+  }
+
+  // Merge by `seq`: subscribe first, then read the partial and the persisted events. Persisted
+  // events up to `partial.seq` plus the partial cover everything up to `partial.seq`; every later
+  // event (persisted or delta) is delivered live, so live events at or below the last applied seq
+  // are dropped.
   $effect(() => {
     const id = stageId;
     blocks = [];
     loading = true;
     follow = true;
-    let loaded = false;
+    let lastSeq: number | null = null;
     let cancelled = false;
     const buffered: StageEvent[] = [];
+    const applyLive = (ev: StageEvent) => {
+      if (lastSeq === null || ev.seq <= lastSeq) return;
+      lastSeq = ev.seq;
+      apply(ev);
+    };
     const unsubscribe = subscribeStageEvents((ev) => {
       if (ev.stageId !== id) return;
-      if (loaded) apply(ev);
+      if (lastSeq !== null) applyLive(ev);
       else buffered.push(ev);
     });
-    api
-      .getStageEvents(id)
-      .then((events) => {
-        if (cancelled) return;
-        for (const ev of events) apply(ev);
-        const lastTs = events.length ? events[events.length - 1].ts : "";
-        for (const ev of buffered) {
-          const delta = ev.kind === "text_delta" || ev.kind === "thinking_delta";
-          if (delta || ev.ts > lastTs) apply(ev);
-        }
-      })
+    (async () => {
+      const partial = await api.getStagePartial(id);
+      const events = await api.getStageEvents(id);
+      if (cancelled) return;
+      for (const ev of events) if (ev.seq <= partial.seq) apply(ev);
+      applyPartial(partial.thinking, partial.text);
+      lastSeq = partial.seq;
+      for (const ev of buffered) applyLive(ev);
+      buffered.length = 0;
+    })()
       .catch(() => {})
       .finally(() => {
-        loaded = true;
         loading = false;
+        if (lastSeq === null && !cancelled) {
+          // Loading failed: show what streams from now on.
+          lastSeq = 0;
+          for (const ev of buffered) applyLive(ev);
+          buffered.length = 0;
+        }
       });
     return () => {
       cancelled = true;

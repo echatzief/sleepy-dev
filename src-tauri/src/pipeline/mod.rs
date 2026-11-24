@@ -207,6 +207,7 @@ pub struct Orchestrator {
     pub(crate) limiter: ContainerLimiter,
     active: Mutex<HashMap<RunId, ActiveRun>>,
     generation: AtomicU64,
+    partials: stage::Partials,
 }
 
 impl Orchestrator {
@@ -227,6 +228,7 @@ impl Orchestrator {
             limiter: ContainerLimiter::new(max_containers),
             active: Mutex::new(HashMap::new()),
             generation: AtomicU64::new(0),
+            partials: stage::Partials::default(),
         }
     }
 
@@ -237,6 +239,13 @@ impl Orchestrator {
 
     pub fn is_active(&self, run_id: &str) -> bool {
         self.active.lock().unwrap_or_else(|e| e.into_inner()).contains_key(run_id)
+    }
+
+    /// In-progress assistant text/thinking of a running stage; for other stages it is empty, with
+    /// `seq` at the latest allocated event (all events of a finished stage are persisted by then).
+    pub fn stage_partial(&self, stage_id: Id) -> StagePartial {
+        let partials = self.partials.lock().unwrap_or_else(|e| e.into_inner());
+        partials.get(&stage_id).cloned().unwrap_or_else(|| StagePartial { seq: self.db.last_event_seq(), ..Default::default() })
     }
 
     // ---- user actions --------------------------------------------------------------------------
@@ -593,7 +602,7 @@ impl Orchestrator {
         let stage = self.db.insert_stage(run_id, step.kind(), iteration, model.clone(), &step.params()).await?;
         self.touch(run_id).await;
 
-        let ctx = stage::StageCtx::new(run_id, stage.id, self.sink.clone(), self.db.clone());
+        let ctx = stage::StageCtx::new(run_id, stage.id, self.sink.clone(), self.db.clone(), self.partials.clone());
         let result = match step {
             Step::Prepare => self.prepare(&ctx, cancel).await,
             Step::Push => self.push(&ctx, cancel).await,

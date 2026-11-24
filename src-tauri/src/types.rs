@@ -495,9 +495,13 @@ pub struct FileDiff {
 }
 
 /// Condensed pi event for the live log. Deltas are streamed but never persisted.
+///
+/// `seq` is unique and increasing across all events (persisted events use it as their DB row id;
+/// live-only deltas get their own). Within a stage, events are emitted in `seq` order.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StageEvent {
+    pub seq: i64,
     pub run_id: RunId,
     pub stage_id: Id,
     pub ts: String,
@@ -525,6 +529,17 @@ impl StageEventBody {
     pub fn is_live_only(&self) -> bool {
         matches!(self, StageEventBody::TextDelta { .. } | StageEventBody::ThinkingDelta { .. })
     }
+}
+
+/// Streamed text/thinking of the assistant message in progress (not yet an `assistant_text`),
+/// as of event `seq`: it reflects every event of the stage with `seq <= self.seq` and none after.
+/// Empty when the stage is not running.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StagePartial {
+    pub seq: i64,
+    pub text: String,
+    pub thinking: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

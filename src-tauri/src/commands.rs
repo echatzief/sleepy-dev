@@ -79,6 +79,18 @@ pub async fn save_prompt(
     state.save_prompt(role, scope, repo_id, content).await.map_err(err)
 }
 
+/// Deletes every repo-scoped version of a role's prompt so the repo inherits the global one again.
+#[tauri::command]
+pub async fn delete_repo_prompts(state: State<'_, AppState>, role: Role, repo_id: Id) -> CmdResult<()> {
+    async {
+        state.db.get_repo(repo_id).await?;
+        state.db.delete_prompts(role, PromptScope::Repo, Some(repo_id)).await?;
+        anyhow::Ok(())
+    }
+    .await
+    .map_err(err)
+}
+
 /// Models from pi's registry inside the pi image; cached in the DB unless `refresh`.
 #[tauri::command]
 pub async fn list_models(state: State<'_, AppState>, refresh: bool) -> CmdResult<Vec<ModelInfo>> {
@@ -128,6 +140,13 @@ pub async fn update_repo_settings(state: State<'_, AppState>, id: Id, settings: 
     state.update_repo_settings(id, settings).await.map_err(err)
 }
 
+/// Remote repos need an account matching the remote URL; local repos may have none (a chosen one
+/// must match the remote URL when there is one).
+#[tauri::command]
+pub async fn update_repo_host_account(state: State<'_, AppState>, id: Id, host_account_id: Option<Id>) -> CmdResult<Repo> {
+    state.update_repo_host_account(id, host_account_id).await.map_err(err)
+}
+
 #[tauri::command]
 pub async fn delete_repo(state: State<'_, AppState>, id: Id) -> CmdResult<()> {
     state.delete_repo(id).await.map_err(err)
@@ -161,6 +180,12 @@ pub async fn get_run(state: State<'_, AppState>, run_id: RunId) -> CmdResult<Run
 #[tauri::command]
 pub async fn get_stage_events(state: State<'_, AppState>, stage_id: Id) -> CmdResult<Vec<StageEvent>> {
     state.db.list_events(stage_id).await.map_err(err)
+}
+
+/// In-progress assistant text/thinking of a running stage (empty otherwise); see `StagePartial`.
+#[tauri::command]
+pub async fn get_stage_partial(state: State<'_, AppState>, stage_id: Id) -> CmdResult<StagePartial> {
+    Ok(state.orchestrator.stage_partial(stage_id))
 }
 
 /// Valid in `AwaitingPlanReview`; starts implementing.
@@ -441,6 +466,23 @@ impl AppState {
         settings.validation_commands = clean_list(settings.validation_commands);
         settings.allowlist = clean_list(settings.allowlist);
         self.db.update_repo_settings(id, &settings).await
+    }
+
+    pub async fn update_repo_host_account(&self, id: Id, host_account_id: Option<Id>) -> Result<Repo> {
+        let repo = self.db.get_repo(id).await?;
+        let account = match host_account_id {
+            Some(account_id) => Some(self.db.get_host_account(account_id).await?),
+            None => None,
+        };
+        match (repo.kind, &account, repo.remote_url.as_deref()) {
+            (RepoKind::Remote, None, _) => bail!("remote repos need a host account"),
+            (RepoKind::Remote, Some(_), None) => bail!("remote repo has no URL"),
+            (_, Some(a), Some(url)) if !githost::matches_account(a, url) => {
+                bail!("{url} does not belong to host account {} ({})", a.label, a.base_url)
+            }
+            _ => {}
+        }
+        self.db.update_repo_host_account(id, host_account_id).await
     }
 
     /// Refuses while any of the repo's runs is in progress; otherwise removes the runs' workspaces,

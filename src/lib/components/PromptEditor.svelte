@@ -63,6 +63,21 @@
     draft = global[0]?.content ?? (await api.defaultPrompt(role));
     viewing = null;
   }
+
+  async function inheritGlobal() {
+    if (repoId === null) return;
+    const n = versions.length;
+    const msg = `Delete all ${n} repo version${n === 1 ? "" : "s"} of the ${ROLE_LABEL[role].toLowerCase()} prompt? This repo will use the global prompt again.`;
+    if (!(await confirmAction(msg, "Inherit global prompt", true))) return;
+    saving = true;
+    try {
+      await api.deleteRepoPrompts(role, repoId);
+      toast(`${ROLE_LABEL[role]} prompt now inherits the global prompt`, "success");
+      await load(role);
+    } finally {
+      saving = false;
+    }
+  }
 </script>
 
 <div class="prompt-editor">
@@ -106,6 +121,11 @@
           <button disabled={!dirty} onclick={() => (draft = baseline)}>Revert</button>
           <span class="spacer"></span>
           {#if scope === "repo"}
+            {#if versions.length > 0}
+              <button class="danger" disabled={saving} onclick={inheritGlobal}>
+                Inherit global (delete repo versions)
+              </button>
+            {/if}
             <button onclick={copyGlobal}>Copy global prompt</button>
           {/if}
           <button onclick={loadBuiltIn}>Reset to built-in</button>

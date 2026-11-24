@@ -14,7 +14,8 @@
 //! - `stages(id, run_id, kind, iteration, status, model, thinking, start_sha, end_sha, params_json,
 //!           input, output, cache_read, cache_write, cost, error, started_at, finished_at)`
 //!   `params_json` holds the stage inputs (`StageParams`) so a failed stage can be retried as is.
-//! - `events(id, run_id, stage_id, ts, json)`       persisted StageEventBody (no deltas)
+//! - `events(id, run_id, stage_id, ts, json)`       persisted StageEventBody (no deltas); `id` is the
+//!   event's `seq`, allocated in memory (`next_event_seq`) so live-only deltas share the sequence
 //! - `plan_versions(id, run_id, version, content, author, feedback, created_at)`
 //! - `findings(id, run_id, stage_id, pass, severity, file, line, title, description, status, reason)`
 //! - `validations(id, run_id, stage_id, command, source, exit_code, ok, output, created_at)`
@@ -24,6 +25,7 @@
 //! ("interrupted") and runs left in a working status become `Failed`, so the UI offers "retry stage".
 
 use std::path::Path;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, anyhow};
@@ -292,6 +294,8 @@ fn to_json<T: Serialize>(v: &T) -> Result<String> {
 #[derive(Clone)]
 pub struct Db {
     conn: Arc<Mutex<Connection>>,
+    /// Last allocated stage event `seq` (persisted events use it as their row id).
+    event_seq: Arc<AtomicI64>,
 }
 
 impl Db {
@@ -325,7 +329,18 @@ impl Db {
             "INSERT OR IGNORE INTO settings (id, json) VALUES (1, ?1)",
             params![to_json(&default_settings())?],
         )?;
-        Ok(Self { conn: Arc::new(Mutex::new(conn)) })
+        let event_seq: i64 = conn.query_row("SELECT COALESCE(MAX(id), 0) FROM events", [], |r| r.get(0))?;
+        Ok(Self { conn: Arc::new(Mutex::new(conn)), event_seq: Arc::new(AtomicI64::new(event_seq)) })
+    }
+
+    /// Allocate the next stage event `seq` (unique and increasing across all stages).
+    pub fn next_event_seq(&self) -> i64 {
+        self.event_seq.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// The last allocated stage event `seq`.
+    pub fn last_event_seq(&self) -> i64 {
+        self.event_seq.load(Ordering::SeqCst)
     }
 
     /// Run `f` with the connection on a blocking thread.
@@ -436,6 +451,17 @@ impl Db {
         .await
     }
 
+    /// Deletes every version of (role, scope, repo). Returns the number of deleted versions.
+    pub async fn delete_prompts(&self, role: Role, scope: PromptScope, repo_id: Option<Id>) -> Result<usize> {
+        self.call(move |c| {
+            Ok(c.execute(
+                "DELETE FROM prompts WHERE role = ?1 AND scope = ?2 AND repo_id IS ?3",
+                params![enc(&role), enc(&scope), repo_id],
+            )?)
+        })
+        .await
+    }
+
     // ---- host accounts -------------------------------------------------------------------------
 
     pub async fn list_host_accounts(&self) -> Result<Vec<HostAccount>> {
@@ -537,6 +563,16 @@ impl Db {
         let json = to_json(settings)?;
         self.call(move |c| {
             if c.execute("UPDATE repos SET settings_json = ?2 WHERE id = ?1", params![id, json])? == 0 {
+                anyhow::bail!("repo {id} not found");
+            }
+            Ok(c.query_row(&format!("{REPO_SELECT} WHERE id = ?1"), [id], repo_row)?)
+        })
+        .await
+    }
+
+    pub async fn update_repo_host_account(&self, id: Id, host_account_id: Option<Id>) -> Result<Repo> {
+        self.call(move |c| {
+            if c.execute("UPDATE repos SET host_account_id = ?2 WHERE id = ?1", params![id, host_account_id])? == 0 {
                 anyhow::bail!("repo {id} not found");
             }
             Ok(c.query_row(&format!("{REPO_SELECT} WHERE id = ?1"), [id], repo_row)?)
@@ -790,11 +826,15 @@ impl Db {
 
     // ---- events --------------------------------------------------------------------------------
 
+    /// Stores the event with `event.seq` (from `next_event_seq`) as its row id.
     pub async fn insert_event(&self, event: &StageEvent) -> Result<()> {
         let json = to_json(&event.body)?;
-        let (run_id, stage_id, ts) = (event.run_id.clone(), event.stage_id, event.ts.clone());
+        let (seq, run_id, stage_id, ts) = (event.seq, event.run_id.clone(), event.stage_id, event.ts.clone());
         self.call(move |c| {
-            c.execute("INSERT INTO events (run_id, stage_id, ts, json) VALUES (?1, ?2, ?3, ?4)", params![run_id, stage_id, ts, json])?;
+            c.execute(
+                "INSERT INTO events (id, run_id, stage_id, ts, json) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![seq, run_id, stage_id, ts, json],
+            )?;
             Ok(())
         })
         .await
@@ -803,13 +843,14 @@ impl Db {
     /// Oldest first.
     pub async fn list_events(&self, stage_id: Id) -> Result<Vec<StageEvent>> {
         self.call(move |c| {
-            let mut st = c.prepare("SELECT run_id, stage_id, ts, json FROM events WHERE stage_id = ?1 ORDER BY id")?;
+            let mut st = c.prepare("SELECT id, run_id, stage_id, ts, json FROM events WHERE stage_id = ?1 ORDER BY id")?;
             let rows = st.query_map([stage_id], |r| {
                 Ok(StageEvent {
-                    run_id: r.get(0)?,
-                    stage_id: r.get(1)?,
-                    ts: r.get(2)?,
-                    body: json_col(&r.get::<_, String>(3)?)?,
+                    seq: r.get(0)?,
+                    run_id: r.get(1)?,
+                    stage_id: r.get(2)?,
+                    ts: r.get(3)?,
+                    body: json_col(&r.get::<_, String>(4)?)?,
                 })
             })?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)

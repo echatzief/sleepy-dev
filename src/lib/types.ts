@@ -311,7 +311,15 @@ export type StageEventBody =
   | { kind: "log"; level: string; message: string }
   | { kind: "usage"; usage: Usage };
 
-export type StageEvent = { runId: RunId; stageId: Id; ts: string } & StageEventBody;
+/** `seq` is unique and increasing across all events; within a stage events arrive in `seq` order. */
+export type StageEvent = { seq: number; runId: RunId; stageId: Id; ts: string } & StageEventBody;
+
+/** In-progress assistant text/thinking of a running stage as of event `seq` (empty otherwise). */
+export interface StagePartial {
+  seq: number;
+  text: string;
+  thinking: string;
+}
 
 export interface DockerStatus {
   available: boolean;

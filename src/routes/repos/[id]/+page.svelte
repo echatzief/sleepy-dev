@@ -13,12 +13,13 @@
 
   const id = $derived(Number(page.params.id));
   const repo = $derived(repos.list.find((r) => r.id === id) ?? null);
-  const host = $derived(repo?.hostAccountId != null ? hosts.list.find((h) => h.id === repo.hostAccountId) : null);
+  const hostMissing = $derived(repo?.hostAccountId != null && !hosts.list.some((h) => h.id === repo.hostAccountId));
 
   let draft = $state<RepoSettings | null>(null);
   let draftFor = $state<number | null>(null);
   let saving = $state(false);
   let tab = $state<"settings" | "prompts">("settings");
+  let savingHost = $state(false);
 
   $effect(() => {
     void loadModels();
@@ -61,6 +62,21 @@
     void goto("/repos");
   }
 
+  async function changeHost(select: HTMLSelectElement) {
+    if (!repo) return;
+    const hostAccountId = select.value === "" ? null : Number(select.value);
+    savingHost = true;
+    try {
+      await api.updateRepoHostAccount(repo.id, hostAccountId);
+      await loadRepos();
+      toast("Host account updated", "success");
+    } catch {
+      select.value = repo.hostAccountId == null ? "" : String(repo.hostAccountId);
+    } finally {
+      savingHost = false;
+    }
+  }
+
   function toggleResources(on: boolean) {
     if (!draft) return;
     draft.resources = on ? structuredClone($state.snapshot(settings.value?.resources ?? { cpus: 2, memoryMb: 4096 })) : null;
@@ -93,7 +109,21 @@
       <div><span class="k">Default branch</span><span class="mono">{repo.defaultBranch}</span></div>
       <div>
         <span class="k">Host account</span>
-        <span>{host ? `${host.label} (${host.username})` : "none — PRs cannot be opened"}</span>
+        <select
+          value={repo.hostAccountId == null ? "" : String(repo.hostAccountId)}
+          disabled={savingHost}
+          onchange={(e) => changeHost(e.currentTarget)}
+        >
+          {#if repo.kind === "local" || repo.hostAccountId == null}
+            <option value="">{repo.kind === "local" ? "none — PRs cannot be opened" : "choose an account"}</option>
+          {/if}
+          {#if hostMissing}
+            <option value={String(repo.hostAccountId)}>account {repo.hostAccountId} (missing)</option>
+          {/if}
+          {#each hosts.list as h (h.id)}
+            <option value={String(h.id)}>{h.label} ({h.username})</option>
+          {/each}
+        </select>
       </div>
       <div><span class="k">Added</span><span>{absTime(repo.createdAt)}</span></div>
     </div>
