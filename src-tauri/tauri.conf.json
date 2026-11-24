@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "jobless-developer",
+        "title": "Jobless Developer",
         "width": 1440,
         "height": 920,
         "minWidth": 1024,

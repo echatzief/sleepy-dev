@@ -1,4 +1,4 @@
-# jobless-developer
+# Jobless Developer
 
 A macOS desktop "dark factory": give it a repo and a prompt, and pi agents running in containers
 plan, implement, review and fix the change. You approve the plan, review the diff, and approve the PR.

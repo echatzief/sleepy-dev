@@ -1,6 +1,6 @@
 [package]
 name = "jobless-developer"
-version = "0.1.0"
+version = "1.0.0"
 description = "Dark factory: plan, implement, review and PR code changes with pi agents in containers"
 authors = ["Lefteris Chatziefraimidis"]
 edition = "2024"
