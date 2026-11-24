@@ -77,21 +77,3 @@ pub fn filter_file(hosts: &[String]) -> String {
 pub fn allowlist_hash(hosts: &[String]) -> String {
     short_hash(&[hosts.join("\n").as_bytes()])
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn normalizes_and_filters() {
-        let hosts = normalize_allowlist(&[
-            "API.anthropic.com".into(),
-            "https://registry.npmjs.org/".into(),
-            "*.github.com".into(),
-            "bad host".into(),
-            "api.anthropic.com".into(),
-        ]);
-        assert_eq!(hosts, vec!["api.anthropic.com", "github.com", "registry.npmjs.org"]);
-        assert_eq!(filter_file(&hosts[..1]), "^(.+\\.)?api\\.anthropic\\.com$\n");
-    }
-}

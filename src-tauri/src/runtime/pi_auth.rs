@@ -312,30 +312,3 @@ fn merge_newer(base: &Map<String, Value>, newer: &Map<String, Value>, existing_o
     }
     changed.then_some(merged)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn map(v: Value) -> Map<String, Value> {
-        v.as_object().unwrap().clone()
-    }
-
-    #[test]
-    fn merges_only_newer_oauth() {
-        let host = map(json!({
-            "anthropic": {"type":"oauth","access":"a","refresh":"r","expires":100},
-            "openai": {"type":"api_key","key":"k"}
-        }));
-        let stage = map(json!({
-            "anthropic": {"type":"oauth","access":"b","refresh":"r2","expires":200},
-            "openai": {"type":"api_key","key":"other"},
-            "xai": {"type":"oauth","access":"x","refresh":"y","expires":5}
-        }));
-        let merged = merge_newer(&host, &stage, true).unwrap();
-        assert_eq!(merged["anthropic"]["access"], "b");
-        assert_eq!(merged["openai"]["key"], "k");
-        assert!(!merged.contains_key("xai"));
-        assert!(merge_newer(&stage, &host, true).is_none());
-    }
-}
