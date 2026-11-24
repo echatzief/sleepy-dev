@@ -1,156 +1,80 @@
 <script lang="ts">
-  import { invoke } from "@tauri-apps/api/core";
+  import { goto } from "$app/navigation";
+  import StatusBadge from "$lib/components/StatusBadge.svelte";
+  import { ago, cost, tokens, usageTitle } from "$lib/format";
+  import { runs } from "$lib/stores.svelte";
 
-  let name = $state("");
-  let greetMsg = $state("");
-
-  async function greet(event: Event) {
-    event.preventDefault();
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    greetMsg = await invoke("greet", { name });
-  }
+  let filter = $state("");
+  const shown = $derived.by(() => {
+    const q = filter.trim().toLowerCase();
+    if (!q) return runs.list;
+    return runs.list.filter(
+      (r) =>
+        r.title.toLowerCase().includes(q) ||
+        r.repoName.toLowerCase().includes(q) ||
+        r.branch.toLowerCase().includes(q) ||
+        r.status.includes(q),
+    );
+  });
 </script>
 
-<main class="container">
-  <h1>Welcome to Tauri + Svelte</h1>
-
-  <div class="row">
-    <a href="https://vite.dev" target="_blank">
-      <img src="/vite.svg" class="logo vite" alt="Vite Logo" />
-    </a>
-    <a href="https://tauri.app" target="_blank">
-      <img src="/tauri.svg" class="logo tauri" alt="Tauri Logo" />
-    </a>
-    <a href="https://svelte.dev" target="_blank">
-      <img src="/svelte.svg" class="logo svelte-kit" alt="SvelteKit Logo" />
-    </a>
+<div class="page wide">
+  <div class="page-header">
+    <h1>Runs</h1>
+    <span class="spacer"></span>
+    <input type="text" placeholder="Filter…" bind:value={filter} />
+    <a href="/new"><button class="primary">New run</button></a>
   </div>
-  <p>Click on the Tauri, Vite, and SvelteKit logos to learn more.</p>
 
-  <form class="row" onsubmit={greet}>
-    <input id="greet-input" placeholder="Enter a name..." bind:value={name} />
-    <button type="submit">Greet</button>
-  </form>
-  <p>{greetMsg}</p>
-</main>
+  {#if runs.loaded && runs.list.length === 0}
+    <div class="card empty">
+      <p>No runs yet. Give an agent a repo and a prompt.</p>
+      <a href="/new"><button class="primary">Start a run</button></a>
+    </div>
+  {:else}
+    <div class="card">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Title</th>
+            <th>Repo</th>
+            <th>Status</th>
+            <th>Branch</th>
+            <th class="num">Tokens</th>
+            <th class="num">Cost</th>
+            <th>Updated</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each shown as run (run.id)}
+            <tr class="clickable" onclick={() => goto(`/runs/${run.id}`)}>
+              <td class="title"><a href="/runs/{run.id}">{run.title}</a></td>
+              <td class="dim">{run.repoName}</td>
+              <td><StatusBadge status={run.status} /></td>
+              <td class="mono dim truncate branch" title={run.branch}>{run.branch}</td>
+              <td class="num dim" title={usageTitle(run.usage)}>{tokens(run.usage.input + run.usage.output)}</td>
+              <td class="num dim">{cost(run.usage.cost)}</td>
+              <td class="dim" title={run.updatedAt}>{ago(run.updatedAt)}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+  {/if}
+</div>
 
 <style>
-.logo.vite:hover {
-  filter: drop-shadow(0 0 2em #747bff);
-}
-
-.logo.svelte-kit:hover {
-  filter: drop-shadow(0 0 2em #ff3e00);
-}
-
-:root {
-  font-family: Inter, Avenir, Helvetica, Arial, sans-serif;
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 400;
-
-  color: #0f0f0f;
-  background-color: #f6f6f6;
-
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  -webkit-text-size-adjust: 100%;
-}
-
-.container {
-  margin: 0;
-  padding-top: 10vh;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  text-align: center;
-}
-
-.logo {
-  height: 6em;
-  padding: 1.5em;
-  will-change: filter;
-  transition: 0.75s;
-}
-
-.logo.tauri:hover {
-  filter: drop-shadow(0 0 2em #24c8db);
-}
-
-.row {
-  display: flex;
-  justify-content: center;
-}
-
-a {
-  font-weight: 500;
-  color: #646cff;
-  text-decoration: inherit;
-}
-
-a:hover {
-  color: #535bf2;
-}
-
-h1 {
-  text-align: center;
-}
-
-input,
-button {
-  border-radius: 8px;
-  border: 1px solid transparent;
-  padding: 0.6em 1.2em;
-  font-size: 1em;
-  font-weight: 500;
-  font-family: inherit;
-  color: #0f0f0f;
-  background-color: #ffffff;
-  transition: border-color 0.25s;
-  box-shadow: 0 2px 2px rgba(0, 0, 0, 0.2);
-}
-
-button {
-  cursor: pointer;
-}
-
-button:hover {
-  border-color: #396cd8;
-}
-button:active {
-  border-color: #396cd8;
-  background-color: #e8e8e8;
-}
-
-input,
-button {
-  outline: none;
-}
-
-#greet-input {
-  margin-right: 5px;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    color: #f6f6f6;
-    background-color: #2f2f2f;
+  .wide {
+    max-width: 1300px;
   }
-
-  a:hover {
-    color: #24c8db;
+  .num {
+    text-align: right;
   }
-
-  input,
-  button {
-    color: #ffffff;
-    background-color: #0f0f0f98;
+  .branch {
+    max-width: 260px;
   }
-  button:active {
-    background-color: #0f0f0f69;
+  .title a {
+    color: var(--text);
+    font-weight: 500;
   }
-}
-
 </style>
