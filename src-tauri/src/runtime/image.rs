@@ -6,7 +6,9 @@
 //!    Paths are relative to the devcontainer.json's folder and must stay inside the workspace.
 //!    Devcontainer features and compose setups are ignored (logged).
 //! 2. `Dockerfile` at the repo root.
-//! 3. Fallback `jobless-developer/base:<hash>` (Debian slim + git, build-essential, Python, rustup).
+//! 3. Fallback `jobless-developer/base:<hash>`: a full build image (Debian trixie; Rust with clippy and
+//!    rustfmt, Node with pnpm/yarn, Python with uv, Go, Java with Maven, and common native -dev
+//!    libraries including GTK/WebKit for Tauri). See `assets/base.Dockerfile`.
 //!
 //! Repo Dockerfiles are built (classic builder) from an in-memory tar of the context directory,
 //! excluding `.git` and paths matched by a minimal `.dockerignore` reading; the result is tagged
