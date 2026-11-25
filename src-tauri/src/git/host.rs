@@ -29,7 +29,11 @@ pub fn default_api_url(kind: HostKind, base_url: &str) -> String {
         HostKind::Github => {
             let is_cloud = parse_remote_url(base)
                 .is_some_and(|u| matches!(u.host.as_str(), "github.com" | "www.github.com"));
-            if is_cloud { "https://api.github.com".to_string() } else { format!("{base}/api/v3") }
+            if is_cloud {
+                "https://api.github.com".to_string()
+            } else {
+                format!("{base}/api/v3")
+            }
         }
         HostKind::Gitlab => format!("{base}/api/v4"),
     }
@@ -54,7 +58,8 @@ pub async fn verify(kind: HostKind, api_url: &str, token: &str) -> Result<String
 
 /// `owner/name` (GitHub) or full namespace path (GitLab) from an HTTPS or SSH remote URL.
 pub fn repo_path_from_url(remote_url: &str) -> Result<String> {
-    let parsed = parse_remote_url(remote_url).ok_or_else(|| anyhow!("unsupported remote URL: {remote_url}"))?;
+    let parsed = parse_remote_url(remote_url)
+        .ok_or_else(|| anyhow!("unsupported remote URL: {remote_url}"))?;
     if !parsed.path.contains('/') {
         bail!("remote URL {remote_url} does not contain an owner/repository path");
     }
@@ -63,7 +68,10 @@ pub fn repo_path_from_url(remote_url: &str) -> Result<String> {
 
 /// Whether `remote_url` belongs to `account`'s host.
 pub fn matches_account(account: &HostAccount, remote_url: &str) -> bool {
-    let (Some(base), Some(remote)) = (parse_remote_url(&account.base_url), parse_remote_url(remote_url)) else {
+    let (Some(base), Some(remote)) = (
+        parse_remote_url(&account.base_url),
+        parse_remote_url(remote_url),
+    ) else {
         return false;
     };
     match remote.scheme {
@@ -87,6 +95,7 @@ pub fn git_username(kind: HostKind) -> &'static str {
 
 /// Open a PR (GitHub) / MR (GitLab). Draft: GitHub `draft: true`, GitLab `Draft: ` title prefix.
 /// Returns the web URL.
+#[allow(clippy::too_many_arguments)]
 pub async fn create_pull_request(
     account: &HostAccount,
     token: &str,
@@ -99,8 +108,12 @@ pub async fn create_pull_request(
 ) -> Result<String> {
     let repo = account_repo_path(account, remote_url)?;
     match account.kind {
-        HostKind::Github => github_pull_request(account, token, &repo, head, base, title, body, draft).await,
-        HostKind::Gitlab => gitlab_merge_request(account, token, &repo, head, base, title, body, draft).await,
+        HostKind::Github => {
+            github_pull_request(account, token, &repo, head, base, title, body, draft).await
+        }
+        HostKind::Gitlab => {
+            gitlab_merge_request(account, token, &repo, head, base, title, body, draft).await
+        }
     }
 }
 
@@ -108,7 +121,9 @@ pub async fn create_pull_request(
 /// which appears in HTTPS remote paths).
 fn account_repo_path(account: &HostAccount, remote_url: &str) -> Result<String> {
     let path = repo_path_from_url(remote_url)?;
-    let base_path = parse_remote_url(&account.base_url).map(|u| u.path).unwrap_or_default();
+    let base_path = parse_remote_url(&account.base_url)
+        .map(|u| u.path)
+        .unwrap_or_default();
     if !base_path.is_empty()
         && let Some(rest) = path.strip_prefix(&format!("{base_path}/"))
         && rest.contains('/')
@@ -132,13 +147,19 @@ async fn github_pull_request(
     let kind = HostKind::Github;
     let what = format!("creating pull request {head} → {base} in {repo}");
     let url = api(&account.api_url, &format!("/repos/{repo}/pulls"))?;
-    let payload = json!({ "title": title, "head": head, "base": base, "body": body, "draft": draft });
-    match send(kind, token, Method::POST, url, Some(payload)).await.with_context(|| what.clone())? {
+    let payload =
+        json!({ "title": title, "head": head, "base": base, "body": body, "draft": draft });
+    match send(kind, token, Method::POST, url, Some(payload))
+        .await
+        .with_context(|| what.clone())?
+    {
         Ok(pr) => web_url(&pr, "html_url").with_context(|| what.clone()),
         Err(err) if err.status == StatusCode::UNPROCESSABLE_ENTITY => {
             let owner = repo.split('/').next().unwrap_or_default();
             let mut list = api(&account.api_url, &format!("/repos/{repo}/pulls"))?;
-            list.query_pairs_mut().append_pair("head", &format!("{owner}:{head}")).append_pair("state", "open");
+            list.query_pairs_mut()
+                .append_pair("head", &format!("{owner}:{head}"))
+                .append_pair("state", "open");
             match send(kind, token, Method::GET, list, None).await {
                 Ok(Ok(Value::Array(prs))) if !prs.is_empty() => {
                     tracing::info!(repo, head, "pull request already exists; reusing it");
@@ -165,7 +186,11 @@ async fn gitlab_merge_request(
     let kind = HostKind::Gitlab;
     let what = format!("creating merge request {head} → {base} in {repo}");
     let endpoint = format!("/projects/{}/merge_requests", encode_component(repo));
-    let title = if draft && !is_gitlab_draft_title(title) { format!("Draft: {title}") } else { title.to_string() };
+    let title = if draft && !is_gitlab_draft_title(title) {
+        format!("Draft: {title}")
+    } else {
+        title.to_string()
+    };
     let payload = json!({
         "source_branch": head,
         "target_branch": base,
@@ -173,15 +198,22 @@ async fn gitlab_merge_request(
         "description": body,
     });
     let url = api(&account.api_url, &endpoint)?;
-    match send(kind, token, Method::POST, url, Some(payload)).await.with_context(|| what.clone())? {
+    match send(kind, token, Method::POST, url, Some(payload))
+        .await
+        .with_context(|| what.clone())?
+    {
         Ok(mr) => web_url(&mr, "web_url").with_context(|| what.clone()),
         Err(err) if err.status == StatusCode::CONFLICT => {
             let mut list = api(&account.api_url, &endpoint)?;
-            list.query_pairs_mut().append_pair("source_branch", head).append_pair("state", "opened");
+            list.query_pairs_mut()
+                .append_pair("source_branch", head)
+                .append_pair("state", "opened");
             match send(kind, token, Method::GET, list, None).await {
                 Ok(Ok(Value::Array(mrs))) if !mrs.is_empty() => {
                     tracing::info!(repo, head, "merge request already exists; reusing it");
-                    let same_target = mrs.iter().find(|mr| mr.get("target_branch").and_then(Value::as_str) == Some(base));
+                    let same_target = mrs
+                        .iter()
+                        .find(|mr| mr.get("target_branch").and_then(Value::as_str) == Some(base));
                     web_url(same_target.unwrap_or(&mrs[0]), "web_url")
                 }
                 _ => Err(err.into_error(&what)),
@@ -193,7 +225,9 @@ async fn gitlab_merge_request(
 
 fn is_gitlab_draft_title(title: &str) -> bool {
     let lower = title.trim_start().to_ascii_lowercase();
-    ["draft:", "[draft]", "(draft)"].iter().any(|p| lower.starts_with(p))
+    ["draft:", "[draft]", "(draft)"]
+        .iter()
+        .any(|p| lower.starts_with(p))
 }
 
 fn web_url(value: &Value, field: &str) -> Result<String> {
@@ -237,7 +271,12 @@ impl ApiError {
             StatusCode::NOT_FOUND => " (not found, or the token cannot see it)",
             _ => "",
         };
-        anyhow!("{what}: {} {}{hint}: {}", self.status, self.url, self.message)
+        anyhow!(
+            "{what}: {} {}{hint}: {}",
+            self.status,
+            self.url,
+            self.message
+        )
     }
 }
 
@@ -247,7 +286,9 @@ fn authorize(req: RequestBuilder, kind: HostKind, token: &str) -> RequestBuilder
             .bearer_auth(token)
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28"),
-        HostKind::Gitlab => req.header("PRIVATE-TOKEN", token).header("Accept", "application/json"),
+        HostKind::Gitlab => req
+            .header("PRIVATE-TOKEN", token)
+            .header("Accept", "application/json"),
     }
 }
 
@@ -263,12 +304,22 @@ async fn send(
     if let Some(body) = &body {
         req = req.json(body);
     }
-    let resp = req.send().await.with_context(|| format!("{method} {url}"))?;
+    let resp = req
+        .send()
+        .await
+        .with_context(|| format!("{method} {url}"))?;
     let status = resp.status();
-    let text = resp.text().await.with_context(|| format!("reading response of {method} {url}"))?;
+    let text = resp
+        .text()
+        .await
+        .with_context(|| format!("reading response of {method} {url}"))?;
     if !status.is_success() {
         tracing::warn!(%status, %url, "git host API request failed");
-        return Ok(Err(ApiError { status, url, message: api_error_message(&text) }));
+        return Ok(Err(ApiError {
+            status,
+            url,
+            message: api_error_message(&text),
+        }));
     }
     let value = if text.trim().is_empty() {
         Value::Null
@@ -282,7 +333,11 @@ async fn send(
 fn api_error_message(body: &str) -> String {
     let Ok(value) = serde_json::from_str::<Value>(body) else {
         let trimmed = body.trim();
-        return if trimmed.is_empty() { "(empty response)".to_string() } else { truncate(trimmed, 500) };
+        return if trimmed.is_empty() {
+            "(empty response)".to_string()
+        } else {
+            truncate(trimmed, 500)
+        };
     };
     let mut parts = Vec::new();
     for key in ["message", "error", "error_description"] {
@@ -300,7 +355,11 @@ fn api_error_message(body: &str) -> String {
         }
     }
     parts.dedup();
-    if parts.is_empty() { truncate(body.trim(), 500) } else { parts.join("; ") }
+    if parts.is_empty() {
+        truncate(body.trim(), 500)
+    } else {
+        parts.join("; ")
+    }
 }
 
 fn collect_messages(v: &Value, out: &mut Vec<String>) {

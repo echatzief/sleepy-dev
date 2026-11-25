@@ -61,9 +61,9 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail};
 use tokio_util::sync::CancellationToken;
 
-use crate::db::{Db, RunPatch, StageParams};
+use crate::db::{Database, RunPatch, StageParams};
 use crate::git;
-use crate::runtime::PiAuth;
+use crate::pi::PiAuth;
 use crate::state::{LazyRuntime, run_dir};
 use crate::types::*;
 use limiter::ContainerLimiter;
@@ -162,7 +162,10 @@ impl Step {
 }
 
 fn enum_label<T: serde::Serialize>(v: &T) -> String {
-    serde_json::to_value(v).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()
+    serde_json::to_value(v)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default()
 }
 
 /// Where a background task starts.
@@ -200,7 +203,7 @@ impl Drop for Reservation {
 
 pub struct Orchestrator {
     pub(crate) data_dir: PathBuf,
-    pub(crate) db: Db,
+    pub(crate) db: Database,
     pub(crate) runtime: Arc<LazyRuntime>,
     pub(crate) pi_auth: Arc<PiAuth>,
     pub(crate) sink: Arc<dyn EventSink>,
@@ -213,7 +216,7 @@ pub struct Orchestrator {
 impl Orchestrator {
     pub fn new(
         data_dir: PathBuf,
-        db: Db,
+        db: Database,
         runtime: Arc<LazyRuntime>,
         pi_auth: Arc<PiAuth>,
         sink: Arc<dyn EventSink>,
@@ -238,14 +241,23 @@ impl Orchestrator {
     }
 
     pub fn is_active(&self, run_id: &str) -> bool {
-        self.active.lock().unwrap_or_else(|e| e.into_inner()).contains_key(run_id)
+        self.active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(run_id)
     }
 
     /// In-progress assistant text/thinking of a running stage; for other stages it is empty, with
     /// `seq` at the latest allocated event (all events of a finished stage are persisted by then).
     pub fn stage_partial(&self, stage_id: Id) -> StagePartial {
         let partials = self.partials.lock().unwrap_or_else(|e| e.into_inner());
-        partials.get(&stage_id).cloned().unwrap_or_else(|| StagePartial { seq: self.db.last_event_seq(), ..Default::default() })
+        partials
+            .get(&stage_id)
+            .cloned()
+            .unwrap_or_else(|| StagePartial {
+                seq: self.db.last_event_seq(),
+                ..Default::default()
+            })
     }
 
     // ---- user actions --------------------------------------------------------------------------
@@ -267,7 +279,12 @@ impl Orchestrator {
         let settings = self.db.get_settings().await?;
         let id = new_run_id();
         let title = rules::run_title(input.title.as_deref(), prompt);
-        let pattern = repo.settings.branch_pattern.as_deref().filter(|p| !p.trim().is_empty()).unwrap_or(&settings.branch_pattern);
+        let pattern = repo
+            .settings
+            .branch_pattern
+            .as_deref()
+            .filter(|p| !p.trim().is_empty())
+            .unwrap_or(&settings.branch_pattern);
         let branch = rules::branch_name(pattern, &id, &rules::slugify(&title))?;
         let now = crate::db::now();
         let run = Run {
@@ -306,7 +323,8 @@ impl Orchestrator {
         if self.db.latest_plan(run_id).await?.is_none() {
             bail!("the run has no plan to approve");
         }
-        self.begin(reservation, Step::Implementer(StageParams::default())).await
+        self.begin(reservation, Step::Implementer(StageParams::default()))
+            .await
     }
 
     pub async fn edit_plan(&self, run_id: &str, content: String) -> Result<PlanVersion> {
@@ -318,7 +336,10 @@ impl Orchestrator {
         if self.is_active(run_id) {
             bail!("the run is busy");
         }
-        let plan = self.db.insert_plan_version(run_id, content, PlanAuthor::User, None).await?;
+        let plan = self
+            .db
+            .insert_plan_version(run_id, content, PlanAuthor::User, None)
+            .await?;
         self.touch(run_id).await;
         Ok(plan)
     }
@@ -330,7 +351,10 @@ impl Orchestrator {
         if feedback.trim().is_empty() {
             bail!("the feedback is empty");
         }
-        let params = StageParams { plan_feedback: Some(feedback.trim().to_owned()), change_feedback_id: None };
+        let params = StageParams {
+            plan_feedback: Some(feedback.trim().to_owned()),
+            change_feedback_id: None,
+        };
         self.begin(reservation, Step::Planner(params)).await
     }
 
@@ -341,18 +365,27 @@ impl Orchestrator {
         self.begin(reservation, Step::PrWriter).await
     }
 
-    pub async fn reject_changes(self: &Arc<Self>, run_id: &str, input: ChangeFeedbackInput) -> Result<()> {
+    pub async fn reject_changes(
+        self: &Arc<Self>,
+        run_id: &str,
+        input: ChangeFeedbackInput,
+    ) -> Result<()> {
         let reservation = self.reserve(run_id)?;
         let run = self.db.get_run(run_id).await?;
         rules::check(Action::RejectChanges, &run)?;
         let mut input = input;
         input.summary = input.summary.trim().to_owned();
-        input.comments.retain(|c| !c.body.trim().is_empty() && !c.file.trim().is_empty());
+        input
+            .comments
+            .retain(|c| !c.body.trim().is_empty() && !c.file.trim().is_empty());
         if input.summary.is_empty() && input.comments.is_empty() {
             bail!("add a summary or at least one line comment");
         }
         let fb = self.db.insert_feedback(run_id, &input).await?;
-        let params = StageParams { plan_feedback: None, change_feedback_id: Some(fb.id) };
+        let params = StageParams {
+            plan_feedback: None,
+            change_feedback_id: Some(fb.id),
+        };
         let step = match input.target {
             FeedbackTarget::Implementer => Step::Implementer(params),
             FeedbackTarget::Planner => Step::Planner(params),
@@ -360,7 +393,13 @@ impl Orchestrator {
         self.begin(reservation, step).await
     }
 
-    pub async fn update_pr(&self, run_id: &str, title: String, body: String, draft: bool) -> Result<Run> {
+    pub async fn update_pr(
+        &self,
+        run_id: &str,
+        title: String,
+        body: String,
+        draft: bool,
+    ) -> Result<Run> {
         let run = self.db.get_run(run_id).await?;
         rules::check(Action::UpdatePr, &run)?;
         let title = title.trim();
@@ -370,8 +409,12 @@ impl Orchestrator {
         if title.contains('\n') {
             bail!("the pull request title must be a single line");
         }
-        let patch =
-            RunPatch { pr_title: Some(title.to_owned()), pr_body: Some(body), pr_draft: Some(draft), ..Default::default() };
+        let patch = RunPatch {
+            pr_title: Some(title.to_owned()),
+            pr_body: Some(body),
+            pr_draft: Some(draft),
+            ..Default::default()
+        };
         let run = self.db.update_run(run_id, patch).await?;
         self.sink.run_updated(&run);
         Ok(run)
@@ -390,14 +433,26 @@ impl Orchestrator {
     pub async fn cancel_stage(&self, run_id: &str) -> Result<()> {
         let run = self.db.get_run(run_id).await?;
         rules::check(Action::CancelStage, &run)?;
-        let token = self.active.lock().unwrap_or_else(|e| e.into_inner()).get(run_id).map(|a| a.cancel.clone());
+        let token = self
+            .active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(run_id)
+            .map(|a| a.cancel.clone());
         match token {
             Some(token) => token.cancel(),
             None => {
                 // No task (should not happen): make the run retryable.
                 let run = self
                     .db
-                    .update_run(run_id, RunPatch { status: Some(RunStatus::Failed), error: Some(Some("cancelled".into())), ..Default::default() })
+                    .update_run(
+                        run_id,
+                        RunPatch {
+                            status: Some(RunStatus::Failed),
+                            error: Some(Some("cancelled".into())),
+                            ..Default::default()
+                        },
+                    )
                     .await?;
                 self.sink.run_updated(&run);
             }
@@ -429,7 +484,17 @@ impl Orchestrator {
         let status = match &start {
             Start::Step(step) | Start::After(step, _) => step.status(),
         };
-        let run = self.db.update_run(run_id, RunPatch { status: Some(status), error: Some(None), ..Default::default() }).await?;
+        let run = self
+            .db
+            .update_run(
+                run_id,
+                RunPatch {
+                    status: Some(status),
+                    error: Some(None),
+                    ..Default::default()
+                },
+            )
+            .await?;
         self.sink.run_updated(&run);
         self.launch(reservation, start);
         Ok(())
@@ -447,13 +512,24 @@ impl Orchestrator {
             .map(|a| (a.cancel.clone(), a.finished.clone()));
         if let Some((cancel, finished)) = active {
             cancel.cancel();
-            if tokio::time::timeout(Duration::from_secs(90), finished.cancelled()).await.is_err() {
-                tracing::warn!("run {run_id} did not stop within 90s after cancel; abandoning anyway");
+            if tokio::time::timeout(Duration::from_secs(90), finished.cancelled())
+                .await
+                .is_err()
+            {
+                tracing::warn!(
+                    "run {run_id} did not stop within 90s after cancel; abandoning anyway"
+                );
             }
         }
         let run = self
             .db
-            .update_run(run_id, RunPatch { status: Some(RunStatus::Abandoned), ..Default::default() })
+            .update_run(
+                run_id,
+                RunPatch {
+                    status: Some(RunStatus::Abandoned),
+                    ..Default::default()
+                },
+            )
             .await?;
         self.sink.run_updated(&run);
         self.teardown_network(run_id).await;
@@ -494,7 +570,9 @@ impl Orchestrator {
         self.teardown_network(&run.id).await;
         let dir = run_dir(&self.data_dir, &run.id);
         if dir.exists() {
-            tokio::fs::remove_dir_all(&dir).await.with_context(|| format!("removing {}", dir.display()))?;
+            tokio::fs::remove_dir_all(&dir)
+                .await
+                .with_context(|| format!("removing {}", dir.display()))?;
         }
         Ok(())
     }
@@ -511,14 +589,28 @@ impl Orchestrator {
         let finished = CancellationToken::new();
         active.insert(
             run_id.to_owned(),
-            ActiveRun { generation, cancel: cancel.clone(), finished: finished.clone() },
+            ActiveRun {
+                generation,
+                cancel: cancel.clone(),
+                finished: finished.clone(),
+            },
         );
-        Ok(Reservation { orch: self.clone(), run_id: run_id.to_owned(), generation, cancel, finished, launched: false })
+        Ok(Reservation {
+            orch: self.clone(),
+            run_id: run_id.to_owned(),
+            generation,
+            cancel,
+            finished,
+            launched: false,
+        })
     }
 
     fn release(&self, run_id: &str, generation: u64) {
         let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        if active.get(run_id).is_some_and(|a| a.generation == generation) {
+        if active
+            .get(run_id)
+            .is_some_and(|a| a.generation == generation)
+        {
             active.remove(run_id);
         }
     }
@@ -527,7 +619,14 @@ impl Orchestrator {
     async fn begin(self: &Arc<Self>, reservation: Reservation, step: Step) -> Result<()> {
         let run = self
             .db
-            .update_run(&reservation.run_id, RunPatch { status: Some(step.status()), error: Some(None), ..Default::default() })
+            .update_run(
+                &reservation.run_id,
+                RunPatch {
+                    status: Some(step.status()),
+                    error: Some(None),
+                    ..Default::default()
+                },
+            )
             .await?;
         self.sink.run_updated(&run);
         self.launch(reservation, Start::Step(step));
@@ -538,7 +637,11 @@ impl Orchestrator {
         reservation.launched = true;
         let orch = self.clone();
         let run_id = reservation.run_id.clone();
-        let (generation, cancel, finished) = (reservation.generation, reservation.cancel.clone(), reservation.finished.clone());
+        let (generation, cancel, finished) = (
+            reservation.generation,
+            reservation.cancel.clone(),
+            reservation.finished.clone(),
+        );
         drop(reservation);
         tokio::spawn(async move {
             orch.clone().drive(run_id.clone(), start, cancel).await;
@@ -578,8 +681,17 @@ impl Orchestrator {
     }
 
     /// Record and execute one stage.
-    async fn run_step(&self, run_id: &str, step: &Step, cancel: &CancellationToken) -> Result<Stage> {
-        let mut patch = RunPatch { status: Some(step.status()), error: Some(None), ..Default::default() };
+    async fn run_step(
+        &self,
+        run_id: &str,
+        step: &Step,
+        cancel: &CancellationToken,
+    ) -> Result<Stage> {
+        let mut patch = RunPatch {
+            status: Some(step.status()),
+            error: Some(None),
+            ..Default::default()
+        };
         if let Step::Reviewer(n) = step {
             patch.review_pass = Some(*n);
         }
@@ -596,17 +708,41 @@ impl Orchestrator {
             Step::Reviewer(n) => *n,
             _ => {
                 let kind = step.kind();
-                self.db.list_stages(run_id).await?.iter().filter(|s| s.kind == kind).count() as u32 + 1
+                self.db
+                    .list_stages(run_id)
+                    .await?
+                    .iter()
+                    .filter(|s| s.kind == kind)
+                    .count() as u32
+                    + 1
             }
         };
-        let stage = self.db.insert_stage(run_id, step.kind(), iteration, model.clone(), &step.params()).await?;
+        let stage = self
+            .db
+            .insert_stage(
+                run_id,
+                step.kind(),
+                iteration,
+                model.clone(),
+                &step.params(),
+            )
+            .await?;
         self.touch(run_id).await;
 
-        let ctx = stage::StageCtx::new(run_id, stage.id, self.sink.clone(), self.db.clone(), self.partials.clone());
+        let ctx = stage::StageCtx::new(
+            run_id,
+            stage.id,
+            self.sink.clone(),
+            self.db.clone(),
+            self.partials.clone(),
+        );
         let result = match step {
             Step::Prepare => self.prepare(&ctx, cancel).await,
             Step::Push => self.push(&ctx, cancel).await,
-            _ => self.agent_stage(&ctx, step, model.expect("agent steps have a model"), cancel).await,
+            _ => {
+                self.agent_stage(&ctx, step, model.expect("agent steps have a model"), cancel)
+                    .await
+            }
         };
         if let Err(e) = &result
             && !e.is::<Cancelled>()
@@ -615,14 +751,22 @@ impl Orchestrator {
         }
         ctx.finish().await;
         let stage = match result {
-            Ok(end_sha) => self.db.finish_stage(stage.id, StageStatus::Succeeded, end_sha, None).await?,
+            Ok(end_sha) => {
+                self.db
+                    .finish_stage(stage.id, StageStatus::Succeeded, end_sha, None)
+                    .await?
+            }
             Err(e) => {
                 let (status, msg) = if e.is::<Cancelled>() {
                     (StageStatus::Cancelled, "cancelled".to_owned())
                 } else {
                     (StageStatus::Failed, format!("{e:#}"))
                 };
-                if let Err(db_err) = self.db.finish_stage(stage.id, status, None, Some(msg)).await {
+                if let Err(db_err) = self
+                    .db
+                    .finish_stage(stage.id, status, None, Some(msg))
+                    .await
+                {
                     tracing::error!("recording stage {} failure: {db_err:#}", stage.id);
                 }
                 self.touch(run_id).await;
@@ -634,40 +778,81 @@ impl Orchestrator {
     }
 
     /// Transition after a successful stage; `Some(step)` continues in this task.
-    async fn after_success(&self, run_id: &str, step: &Step, stage: &Stage) -> Result<Option<Step>> {
+    async fn after_success(
+        &self,
+        run_id: &str,
+        step: &Step,
+        stage: &Stage,
+    ) -> Result<Option<Step>> {
         match step {
             Step::Prepare => Ok(Some(Step::Planner(StageParams::default()))),
             Step::Planner(_) => {
-                self.wait_for_user(run_id, RunStatus::AwaitingPlanReview, "Plan ready for review", None).await?;
+                self.wait_for_user(
+                    run_id,
+                    RunStatus::AwaitingPlanReview,
+                    "Plan ready for review",
+                    None,
+                )
+                .await?;
                 Ok(None)
             }
             Step::Implementer(_) => self.review_transition(run_id, 0, false, 0).await,
             Step::Reviewer(n) => {
                 let findings = self.db.stage_findings(stage.id).await?;
                 let validations = self.db.stage_validations(stage.id).await?;
-                let clean = findings.iter().all(|f| f.status == FindingStatus::Dismissed) && validations.iter().all(|v| v.ok);
-                let open = findings.iter().filter(|f| f.status == FindingStatus::Open).count();
+                let clean = findings
+                    .iter()
+                    .all(|f| f.status == FindingStatus::Dismissed)
+                    && validations.iter().all(|v| v.ok);
+                let open = findings
+                    .iter()
+                    .filter(|f| f.status == FindingStatus::Open)
+                    .count();
                 self.review_transition(run_id, *n, clean, open).await
             }
             Step::PrWriter => {
-                self.wait_for_user(run_id, RunStatus::AwaitingPrApproval, "Pull request ready for approval", None).await?;
+                self.wait_for_user(
+                    run_id,
+                    RunStatus::AwaitingPrApproval,
+                    "Pull request ready for approval",
+                    None,
+                )
+                .await?;
                 Ok(None)
             }
             Step::Push => {
-                let run = self.db.update_run(run_id, RunPatch { status: Some(RunStatus::Completed), ..Default::default() }).await?;
+                let run = self
+                    .db
+                    .update_run(
+                        run_id,
+                        RunPatch {
+                            status: Some(RunStatus::Completed),
+                            ..Default::default()
+                        },
+                    )
+                    .await?;
                 self.sink.run_updated(&run);
                 if let Err(e) = self.remove_workspace(&run).await {
                     tracing::warn!("removing workspace of run {run_id}: {e:#}");
                 }
                 self.teardown_network(run_id).await;
                 self.touch(run_id).await;
-                self.sink.notify("Pull request opened", &format!("{}\n{}", run.title, run.pr_url.unwrap_or_default()));
+                self.sink.notify(
+                    "Pull request opened",
+                    &format!("{}\n{}", run.title, run.pr_url.unwrap_or_default()),
+                );
                 Ok(None)
             }
         }
     }
 
-    async fn review_transition(&self, run_id: &str, completed_pass: u32, clean: bool, open: usize) -> Result<Option<Step>> {
+    async fn review_transition(
+        &self,
+        run_id: &str,
+        completed_pass: u32,
+        clean: bool,
+        open: usize,
+    ) -> Result<Option<Step>> {
         let run = self.db.get_run(run_id).await?;
         let settings = self.db.get_settings().await?;
         let repo = self.db.get_repo(run.repo_id).await?;
@@ -678,14 +863,36 @@ impl Orchestrator {
                 let note = cap_hit.then(|| {
                     format!("Review stopped after {completed_pass} pass(es) without a clean pass; {open} finding(s) remain open.")
                 });
-                self.wait_for_user(run_id, RunStatus::AwaitingChangeReview, "Changes ready for review", note).await?;
+                self.wait_for_user(
+                    run_id,
+                    RunStatus::AwaitingChangeReview,
+                    "Changes ready for review",
+                    note,
+                )
+                .await?;
                 Ok(None)
             }
         }
     }
 
-    async fn wait_for_user(&self, run_id: &str, status: RunStatus, title: &str, note: Option<String>) -> Result<()> {
-        let run = self.db.update_run(run_id, RunPatch { status: Some(status), error: Some(None), ..Default::default() }).await?;
+    async fn wait_for_user(
+        &self,
+        run_id: &str,
+        status: RunStatus,
+        title: &str,
+        note: Option<String>,
+    ) -> Result<()> {
+        let run = self
+            .db
+            .update_run(
+                run_id,
+                RunPatch {
+                    status: Some(status),
+                    error: Some(None),
+                    ..Default::default()
+                },
+            )
+            .await?;
         self.sink.run_updated(&run);
         let body = match note {
             Some(note) => format!("{}\n{note}", run.title),
@@ -697,20 +904,32 @@ impl Orchestrator {
 
     async fn fail_run(&self, run_id: &str, error: &anyhow::Error) {
         let cancelled = error.is::<Cancelled>();
-        let msg = if cancelled { "cancelled".to_owned() } else { format!("{error:#}") };
+        let msg = if cancelled {
+            "cancelled".to_owned()
+        } else {
+            format!("{error:#}")
+        };
         if !cancelled {
             tracing::warn!("run {run_id} failed: {msg}");
         }
         match self
             .db
-            .update_run(run_id, RunPatch { status: Some(RunStatus::Failed), error: Some(Some(msg.clone())), ..Default::default() })
+            .update_run(
+                run_id,
+                RunPatch {
+                    status: Some(RunStatus::Failed),
+                    error: Some(Some(msg.clone())),
+                    ..Default::default()
+                },
+            )
             .await
         {
             Ok(run) => {
                 self.sink.run_updated(&run);
                 if !cancelled {
                     let first = msg.lines().next().unwrap_or_default();
-                    self.sink.notify("Run failed", &format!("{}\n{first}", run.title));
+                    self.sink
+                        .notify("Run failed", &format!("{}\n{first}", run.title));
                 }
             }
             Err(e) => tracing::error!("recording failure of run {run_id}: {e:#}"),
@@ -727,7 +946,9 @@ impl Orchestrator {
     }
 
     async fn teardown_network(&self, run_id: &str) {
-        let Ok(runtime) = self.runtime.get().await else { return };
+        let Ok(runtime) = self.runtime.get().await else {
+            return;
+        };
         if let Err(e) = runtime.teardown_run_network(run_id).await {
             tracing::warn!("tearing down network of run {run_id}: {e:#}");
         }
@@ -743,8 +964,8 @@ pub fn validate_max_passes(n: u32) -> Result<()> {
 
 fn new_run_id() -> RunId {
     const ALPHABET: [char; 36] = [
-        'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w',
-        'x', 'y', 'z', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+        'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r',
+        's', 't', 'u', 'v', 'w', 'x', 'y', 'z', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
     ];
     nanoid::nanoid!(8, &ALPHABET)
 }

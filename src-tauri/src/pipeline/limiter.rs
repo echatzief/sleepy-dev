@@ -13,12 +13,19 @@ pub struct ContainerLimiter {
 impl ContainerLimiter {
     pub fn new(capacity: u32) -> Self {
         let capacity = capacity.max(1);
-        Self { semaphore: Arc::new(Semaphore::new(capacity as usize)), capacity: Mutex::new(capacity) }
+        Self {
+            semaphore: Arc::new(Semaphore::new(capacity as usize)),
+            capacity: Mutex::new(capacity),
+        }
     }
 
     /// Wait for a container slot.
     pub async fn acquire(&self) -> OwnedSemaphorePermit {
-        self.semaphore.clone().acquire_owned().await.expect("container semaphore is never closed")
+        self.semaphore
+            .clone()
+            .acquire_owned()
+            .await
+            .expect("container semaphore is never closed")
     }
 
     /// Grow immediately; shrink as running containers release their slots.

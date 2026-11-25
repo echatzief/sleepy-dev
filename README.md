@@ -18,12 +18,15 @@ Prepare → Planner → [you: approve / edit / feedback]
 
 | Path | Purpose |
 |---|---|
-| `src-tauri/src/types.rs` | Domain + IPC types (mirrored in `src/lib/types.ts`) |
-| `src-tauri/src/commands.rs` | Tauri commands (UI contract) |
+| `src-tauri/src/types/` | Domain + IPC types, one file per domain (mirrored in `src/lib/types.ts`) |
+| `src-tauri/src/commands/` | Tauri commands (UI contract) and the `AppState` logic behind them, one file per domain |
+| `src-tauri/src/state/` | Managed app state, lazy Docker connection, data-dir paths |
 | `src-tauri/src/pipeline/` | Run state machine, stage runners, review loop |
-| `src-tauri/src/runtime/` | Docker, agent images, per-run egress proxy, pi RPC client, pi auth reuse |
-| `src-tauri/src/git.rs`, `githost.rs` | Worktrees/clones/commits/diffs/push; GitHub & GitLab REST (incl. self-hosted) |
-| `src-tauri/src/db.rs` | SQLite persistence |
+| `src-tauri/src/runtime/` | Docker, agent images, per-run egress proxy |
+| `src-tauri/src/pi/` | pi RPC client, pi auth reuse |
+| `src-tauri/src/git/` | Worktrees/clones/commits/diffs/push; GitHub & GitLab REST (incl. self-hosted) |
+| `src-tauri/src/db/` | SQLite persistence (models, per-entity query services, SQL migrations) |
+| `src-tauri/src/config/` | Repo-committed `.jobless-developer/` config, Keychain secrets |
 | `src-tauri/src/prompts/` | Built-in system prompts, task messages, prompt resolution |
 | `src/` | Svelte UI |
 

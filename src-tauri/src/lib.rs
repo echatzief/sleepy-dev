@@ -1,12 +1,11 @@
 pub mod commands;
+pub mod config;
 pub mod db;
 pub mod git;
-pub mod githost;
+pub mod pi;
 pub mod pipeline;
 pub mod prompts;
-pub mod repo_config;
 pub mod runtime;
-pub mod secrets;
 pub mod state;
 pub mod types;
 
@@ -35,15 +34,23 @@ impl EventSink for TauriSink {
     }
 
     fn notify(&self, title: &str, body: &str) {
-        if let Err(e) = self.0.notification().builder().title(title).body(body).show() {
+        if let Err(e) = self
+            .0
+            .notification()
+            .builder()
+            .title(title)
+            .body(body)
+            .show()
+        {
             tracing::warn!("showing notification: {e}");
         }
     }
 }
 
 fn init_tracing() {
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,bollard=warn,hyper=warn,reqwest=warn"));
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+        tracing_subscriber::EnvFilter::new("info,bollard=warn,hyper=warn,reqwest=warn")
+    });
     let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
 }
 
@@ -56,7 +63,8 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let sink: Arc<dyn EventSink> = Arc::new(TauriSink(app.handle().clone()));
-            let state = tauri::async_runtime::block_on(state::AppState::init(state::data_dir(), sink))?;
+            let state =
+                tauri::async_runtime::block_on(state::AppState::init(state::data_dir(), sink))?;
             app.manage(state);
             Ok(())
         })

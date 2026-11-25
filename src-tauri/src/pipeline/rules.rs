@@ -43,14 +43,20 @@ impl Action {
 pub fn is_working(status: RunStatus) -> bool {
     matches!(
         status,
-        RunStatus::Planning | RunStatus::Implementing | RunStatus::Reviewing | RunStatus::WritingPr | RunStatus::Pushing
+        RunStatus::Planning
+            | RunStatus::Implementing
+            | RunStatus::Reviewing
+            | RunStatus::WritingPr
+            | RunStatus::Pushing
     )
 }
 
 pub fn allowed(action: Action, status: RunStatus) -> bool {
     use RunStatus::*;
     match action {
-        Action::ApprovePlan | Action::EditPlan | Action::PlanFeedback => status == AwaitingPlanReview,
+        Action::ApprovePlan | Action::EditPlan | Action::PlanFeedback => {
+            status == AwaitingPlanReview
+        }
         Action::ApproveChanges | Action::RejectChanges => status == AwaitingChangeReview,
         Action::UpdatePr | Action::ApprovePr => status == AwaitingPrApproval,
         Action::CancelStage => is_working(status),
@@ -63,7 +69,11 @@ pub fn allowed(action: Action, status: RunStatus) -> bool {
 /// Error unless `action` is valid in the run's status.
 pub fn check(action: Action, run: &Run) -> Result<()> {
     if !allowed(action, run.status) {
-        bail!("cannot {}: the run is {}", action.label(), status_label(run.status));
+        bail!(
+            "cannot {}: the run is {}",
+            action.label(),
+            status_label(run.status)
+        );
     }
     Ok(())
 }
@@ -101,14 +111,19 @@ pub fn review_next(completed_pass: u32, clean: bool, max_passes: u32) -> ReviewN
         return ReviewNext::Done { cap_hit: false };
     }
     if completed_pass >= max_passes {
-        return ReviewNext::Done { cap_hit: completed_pass > 0 };
+        return ReviewNext::Done {
+            cap_hit: completed_pass > 0,
+        };
     }
     ReviewNext::Pass(completed_pass + 1)
 }
 
 /// Max review passes: run > repo > global.
 pub fn effective_max_passes(global: &GlobalSettings, repo: &Repo, run: &Run) -> u32 {
-    run.overrides.review_max_passes.or(repo.settings.review_max_passes).unwrap_or(global.review_max_passes)
+    run.overrides
+        .review_max_passes
+        .or(repo.settings.review_max_passes)
+        .unwrap_or(global.review_max_passes)
 }
 
 fn role_override(o: &RoleModelOverrides, role: Role) -> Option<&RoleModel> {
@@ -121,7 +136,12 @@ fn role_override(o: &RoleModelOverrides, role: Role) -> Option<&RoleModel> {
 }
 
 /// Model + thinking for a role: run > repo > global.
-pub fn effective_role_model(global: &GlobalSettings, repo: &Repo, run: &Run, role: Role) -> RoleModel {
+pub fn effective_role_model(
+    global: &GlobalSettings,
+    repo: &Repo,
+    run: &Run,
+    role: Role,
+) -> RoleModel {
     role_override(&run.overrides.roles, role)
         .or_else(|| role_override(&repo.settings.roles, role))
         .cloned()
@@ -138,7 +158,11 @@ pub fn run_title(title: Option<&str>, prompt: &str) -> String {
     if let Some(t) = title.map(str::trim).filter(|t| !t.is_empty()) {
         return t.to_owned();
     }
-    let line = prompt.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("Untitled run");
+    let line = prompt
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("Untitled run");
     if line.chars().count() <= 80 {
         return line.to_owned();
     }
@@ -162,7 +186,11 @@ pub fn slugify(text: &str) -> String {
     }
     slug.truncate(40);
     let slug = slug.trim_matches('-');
-    if slug.is_empty() { "run".to_owned() } else { slug.to_owned() }
+    if slug.is_empty() {
+        "run".to_owned()
+    } else {
+        slug.to_owned()
+    }
 }
 
 /// Branch name from a pattern with `{id}` and `{slug}` placeholders, validated against git's
@@ -190,8 +218,12 @@ fn validate_branch_name(name: &str) -> Result<()> {
         || name.contains("//")
         || name.contains("@{")
         || name == "@"
-        || name.split('/').any(|c| c.starts_with('.') || c.ends_with(".lock"))
-        || name.chars().any(|c| c.is_ascii_control() || c.is_whitespace() || "~^:?*[\\".contains(c));
+        || name
+            .split('/')
+            .any(|c| c.starts_with('.') || c.ends_with(".lock"))
+        || name
+            .chars()
+            .any(|c| c.is_ascii_control() || c.is_whitespace() || "~^:?*[\\".contains(c));
     if bad {
         bail!("`{name}` is not a valid git branch name");
     }

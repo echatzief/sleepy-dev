@@ -74,7 +74,10 @@ pub fn load(workspace: &Path) -> Result<RepoConfig> {
 
 /// Contents of `.jobless-developer/prompts/<role>.md`, if present and non-empty.
 pub fn prompt_override(workspace: &Path, role: Role) -> Result<Option<String>> {
-    let path = workspace.join(DIR).join("prompts").join(format!("{}.md", role.as_str()));
+    let path = workspace
+        .join(DIR)
+        .join("prompts")
+        .join(format!("{}.md", role.as_str()));
     match std::fs::read_to_string(&path) {
         Ok(text) if text.trim().is_empty() => Ok(None),
         Ok(text) => Ok(Some(text)),

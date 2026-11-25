@@ -3,8 +3,8 @@
 
 use std::fmt::Write as _;
 
-use crate::types::{ChangeFeedback, DiffSide, Finding, FindingStatus, Severity, ValidationResult};
 use crate::runtime::CONTAINER_ARTIFACTS;
+use crate::types::{ChangeFeedback, DiffSide, Finding, FindingStatus, Severity, ValidationResult};
 
 /// Artifact file names under `/jobless-developer/run` (host: `runs/<id>/artifacts`).
 pub const PLAN_FILE: &str = "plan.md";
@@ -95,8 +95,16 @@ pub fn planner_task(run: &RunContext, input: &PlannerInput) -> String {
     if let Some(plan) = &input.previous_plan {
         let _ = write!(m, "## Previous plan\n\n{}\n\n", fenced(plan, "markdown"));
     }
-    if let Some(fb) = input.plan_feedback.as_deref().filter(|f| !f.trim().is_empty()) {
-        let _ = write!(m, "## Reviewer feedback on the previous plan\n\nThe human reviewer asked for these changes. Address every point.\n\n{}\n\n", quote(fb));
+    if let Some(fb) = input
+        .plan_feedback
+        .as_deref()
+        .filter(|f| !f.trim().is_empty())
+    {
+        let _ = write!(
+            m,
+            "## Reviewer feedback on the previous plan\n\nThe human reviewer asked for these changes. Address every point.\n\n{}\n\n",
+            quote(fb)
+        );
     }
     if let Some(fb) = &input.change_feedback {
         m.push_str("## Feedback on the implemented change\n\nThe human reviewed the implementation of the previous plan and sent the run back to planning. The branch keeps the existing implementation; the new plan describes how to get from the current state of the branch to the desired result.\n\n");
@@ -122,13 +130,22 @@ pub fn planner_task(run: &RunContext, input: &PlannerInput) -> String {
 pub fn implementer_task(run: &RunContext, input: &ImplementerInput) -> String {
     let mut m = String::from("# Task: implement the approved plan\n\n");
     request_section(&mut m, run);
-    let _ = write!(m, "## Approved plan\n\n{}\n\n", fenced(&input.plan, "markdown"));
+    let _ = write!(
+        m,
+        "## Approved plan\n\n{}\n\n",
+        fenced(&input.plan, "markdown")
+    );
     if let Some(fb) = &input.change_feedback {
         m.push_str("## Change review feedback (address all of it)\n\nThe human reviewed the current changes on the branch and requested the following. Work on top of the existing changes; keep what is good, fix what the feedback asks for.\n\n");
         change_feedback_section(&mut m, fb);
     }
     if let Some(diff) = &input.diff {
-        diff_section(&mut m, "Existing changes on the branch", diff, &run.base_sha);
+        diff_section(
+            &mut m,
+            "Existing changes on the branch",
+            diff,
+            &run.base_sha,
+        );
     }
     m.push_str("## Instructions\n\nImplement the plan completely, add or update tests, and verify with the project's build, tests and linters.\n\n");
     validation_contract(&mut m, &input.validation_commands);
@@ -144,9 +161,16 @@ pub fn implementer_task(run: &RunContext, input: &ImplementerInput) -> String {
 }
 
 pub fn reviewer_task(run: &RunContext, input: &ReviewerInput) -> String {
-    let mut m = format!("# Task: review pass {} of at most {}\n\n", input.pass, input.max_passes);
+    let mut m = format!(
+        "# Task: review pass {} of at most {}\n\n",
+        input.pass, input.max_passes
+    );
     request_section(&mut m, run);
-    let _ = write!(m, "## Approved plan\n\n{}\n\n", fenced(&input.plan, "markdown"));
+    let _ = write!(
+        m,
+        "## Approved plan\n\n{}\n\n",
+        fenced(&input.plan, "markdown")
+    );
     if let Some(fb) = &input.change_feedback {
         m.push_str("## Latest change review feedback from the human\n\nThe implementer was asked to address this; check that it was.\n\n");
         change_feedback_section(&mut m, fb);
@@ -196,7 +220,13 @@ pub fn pr_writer_task(run: &RunContext, input: &PrWriterInput) -> String {
     if !input.validations.is_empty() {
         m.push_str("## Verification results\n\n");
         for v in &input.validations {
-            let _ = writeln!(m, "- `{}` → exit code {} ({})", v.command, v.exit_code, if v.ok { "passed" } else { "failed" });
+            let _ = writeln!(
+                m,
+                "- `{}` → exit code {} ({})",
+                v.command,
+                v.exit_code,
+                if v.ok { "passed" } else { "failed" }
+            );
         }
         m.push('\n');
     }
@@ -252,14 +282,23 @@ fn change_feedback_section(m: &mut String, fb: &ChangeFeedback) {
                 DiffSide::New => "new",
                 DiffSide::Old => "old (removed code)",
             };
-            let _ = writeln!(m, "- `{}:{}` ({side}): {}", c.file, c.line, c.body.trim().replace('\n', "\n  "));
+            let _ = writeln!(
+                m,
+                "- `{}:{}` ({side}): {}",
+                c.file,
+                c.line,
+                c.body.trim().replace('\n', "\n  ")
+            );
         }
         m.push('\n');
     }
 }
 
 fn diff_section(m: &mut String, heading: &str, diff: &str, base_sha: &str) {
-    let _ = write!(m, "## {heading}\n\nAll changes relative to the base commit: run `git diff {base_sha}` in `/workspace` (includes uncommitted changes).\n\n");
+    let _ = write!(
+        m,
+        "## {heading}\n\nAll changes relative to the base commit: run `git diff {base_sha}` in `/workspace` (includes uncommitted changes).\n\n"
+    );
     if diff.trim().is_empty() {
         m.push_str("(no changes yet)\n\n");
         return;
@@ -305,7 +344,11 @@ fn validation_failures_section(m: &mut String, failures: &[ValidationResult]) {
     for v in failures {
         let _ = writeln!(m, "- `{}` exited with {}:", v.command, v.exit_code);
         if !v.output.trim().is_empty() {
-            let _ = writeln!(m, "\n{}\n", fenced(tail(&v.output, VALIDATION_OUTPUT_LIMIT), "text"));
+            let _ = writeln!(
+                m,
+                "\n{}\n",
+                fenced(tail(&v.output, VALIDATION_OUTPUT_LIMIT), "text")
+            );
         }
     }
     m.push('\n');
@@ -328,7 +371,11 @@ fn finding_line(f: &Finding) -> String {
         (Some(file), None) => format!(" `{file}`"),
         _ => String::new(),
     };
-    let reason = f.reason.as_deref().map(|r| format!(" — reason: {r}")).unwrap_or_default();
+    let reason = f
+        .reason
+        .as_deref()
+        .map(|r| format!(" — reason: {r}"))
+        .unwrap_or_default();
     format!(
         "- pass {} [{severity}/{status}]{loc} **{}**: {}{reason}\n",
         f.pass,
@@ -339,7 +386,17 @@ fn finding_line(f: &Finding) -> String {
 
 /// Markdown blockquote.
 fn quote(text: &str) -> String {
-    text.trim().lines().map(|l| if l.is_empty() { ">".to_owned() } else { format!("> {l}") }).collect::<Vec<_>>().join("\n")
+    text.trim()
+        .lines()
+        .map(|l| {
+            if l.is_empty() {
+                ">".to_owned()
+            } else {
+                format!("> {l}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Code fence that cannot be closed by the content.

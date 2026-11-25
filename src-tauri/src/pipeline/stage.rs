@@ -12,13 +12,14 @@ use tokio_util::sync::CancellationToken;
 
 use super::artifacts::{self, PrArtifact, Problems, ReportedCommand};
 use super::{Cancelled, EventSink, Orchestrator, Step, rules};
-use crate::db::{Db, NewFinding, NewValidation, RunPatch};
+use crate::config::repo::{self as repo_config, RepoConfig};
+use crate::db::{Database, NewFinding, NewValidation, RunPatch};
+use crate::git;
+use crate::pi::Settled;
 use crate::prompts::{self, PromptSources, tasks};
-use crate::repo_config::{self, RepoConfig};
-use crate::runtime::{AgentContainerSpec, CONTAINER_WORKSPACE, ImageSpec, Mount, Runtime, Settled, image};
+use crate::runtime::{AgentContainerSpec, CONTAINER_WORKSPACE, ImageSpec, Mount, Runtime, image};
 use crate::state::run_dir;
 use crate::types::*;
-use crate::git;
 
 /// Timeout of one configured validation command.
 const VALIDATION_TIMEOUT: Duration = Duration::from_secs(30 * 60);
@@ -42,13 +43,31 @@ pub(crate) struct StageCtx {
 }
 
 impl StageCtx {
-    pub fn new(run_id: &str, stage_id: Id, sink: Arc<dyn EventSink>, db: Db, partials: Partials) -> Self {
-        lock(&partials).insert(stage_id, StagePartial { seq: db.last_event_seq(), ..Default::default() });
+    pub fn new(
+        run_id: &str,
+        stage_id: Id,
+        sink: Arc<dyn EventSink>,
+        db: Database,
+        partials: Partials,
+    ) -> Self {
+        lock(&partials).insert(
+            stage_id,
+            StagePartial {
+                seq: db.last_event_seq(),
+                ..Default::default()
+            },
+        );
         let (tx, mut rx) = mpsc::unbounded_channel::<(String, StageEventBody)>();
         let run = run_id.to_owned();
         let writer = tokio::spawn(async move {
             while let Some((ts, body)) = rx.recv().await {
-                let ev = StageEvent { seq: db.next_event_seq(), run_id: run.clone(), stage_id, ts, body };
+                let ev = StageEvent {
+                    seq: db.next_event_seq(),
+                    run_id: run.clone(),
+                    stage_id,
+                    ts,
+                    body,
+                };
                 if !ev.body.is_live_only()
                     && let Err(e) = db.insert_event(&ev).await
                 {
@@ -75,7 +94,13 @@ impl StageCtx {
             }
             lock(&partials).remove(&stage_id);
         });
-        Self { run_id: run_id.to_owned(), stage_id, tx, writer, usage: Mutex::new(None) }
+        Self {
+            run_id: run_id.to_owned(),
+            stage_id,
+            tx,
+            writer,
+            usage: Mutex::new(None),
+        }
     }
 
     pub fn emit(&self, body: StageEventBody) {
@@ -86,7 +111,10 @@ impl StageCtx {
     }
 
     pub fn log(&self, level: &str, message: impl Into<String>) {
-        self.emit(StageEventBody::Log { level: level.into(), message: message.into() });
+        self.emit(StageEventBody::Log {
+            level: level.into(),
+            message: message.into(),
+        });
     }
 
     pub fn usage(&self) -> Option<Usage> {
@@ -107,8 +135,15 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// Typed outputs of a stage, persisted after the stage's changes are committed.
 enum Collected {
     Plan(String),
-    Implementation { summary: String, reported: Option<Vec<ReportedCommand>> },
-    Review { findings: Vec<NewFinding>, summary: String, reported: Option<Vec<ReportedCommand>> },
+    Implementation {
+        summary: String,
+        reported: Option<Vec<ReportedCommand>>,
+    },
+    Review {
+        findings: Vec<NewFinding>,
+        summary: String,
+        reported: Option<Vec<ReportedCommand>>,
+    },
     Pr(PrArtifact),
 }
 
@@ -136,7 +171,11 @@ impl Orchestrator {
         let run = self.db.get_run(&ctx.run_id).await?;
         let repo = self.db.get_repo(run.repo_id).await?;
         let settings = self.db.get_settings().await?;
-        let workspace = PathBuf::from(run.workspace_path.as_deref().context("the run has no workspace; retry Prepare")?);
+        let workspace = PathBuf::from(
+            run.workspace_path
+                .as_deref()
+                .context("the run has no workspace; retry Prepare")?,
+        );
         let base_sha = run.base_sha.clone().context("the run has no base commit")?;
         if !workspace.exists() {
             bail!("the run workspace {} no longer exists", workspace.display());
@@ -146,11 +185,31 @@ impl Orchestrator {
         let base_config = load_base_config(&rdir)?;
         let runtime = self.runtime.get().await?;
 
-        let job = self.build_job(&run, &repo, &settings, &base_config, step, &workspace, &base_sha).await?;
-        let image = self.stage_image(ctx, &runtime, &run, &settings, &base_sha, &workspace, cancel).await?;
+        let job = self
+            .build_job(
+                &run,
+                &repo,
+                &settings,
+                &base_config,
+                step,
+                &workspace,
+                &base_sha,
+            )
+            .await?;
+        let image = self
+            .stage_image(
+                ctx, &runtime, &run, &settings, &base_sha, &workspace, cancel,
+            )
+            .await?;
 
         // Wait for a container slot.
-        ctx.log("info", format!("waiting for a container slot (limit {})", self.limiter.capacity()));
+        ctx.log(
+            "info",
+            format!(
+                "waiting for a container slot (limit {})",
+                self.limiter.capacity()
+            ),
+        );
         let _permit = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err(anyhow!(Cancelled)),
@@ -158,22 +217,44 @@ impl Orchestrator {
         };
 
         let start_sha = git::head_sha(&workspace).await?;
-        self.db.start_stage(ctx.stage_id, Some(start_sha.clone())).await?;
+        self.db
+            .start_stage(ctx.stage_id, Some(start_sha.clone()))
+            .await?;
         self.touch(&run.id).await;
-        ctx.log("info", format!("{} starting at {} with {} ({})", job.role.as_str(), short(&start_sha), model.model, model.thinking));
+        ctx.log(
+            "info",
+            format!(
+                "{} starting at {} with {} ({})",
+                job.role.as_str(),
+                short(&start_sha),
+                model.model,
+                model.thinking
+            ),
+        );
 
-        std::fs::create_dir_all(&artifacts_dir).with_context(|| format!("creating {}", artifacts_dir.display()))?;
+        std::fs::create_dir_all(&artifacts_dir)
+            .with_context(|| format!("creating {}", artifacts_dir.display()))?;
         for name in &job.expected {
             let _ = std::fs::remove_file(artifacts_dir.join(name));
         }
 
         let pi_dir = rdir.join("pi").join(ctx.stage_id.to_string());
         let outcome = async {
-            self.pi_auth.prepare_stage_dir(&runtime, &image, &pi_dir).await.context("preparing pi credentials")?;
+            self.pi_auth
+                .prepare_stage_dir(&runtime, &image, &pi_dir)
+                .await
+                .context("preparing pi credentials")?;
             let allowlist = allowlist(&settings, &repo, &base_config);
-            let network = runtime.ensure_run_network(&run.id, &allowlist).await.context("starting the run network")?;
+            let network = runtime
+                .ensure_run_network(&run.id, &allowlist)
+                .await
+                .context("starting the run network")?;
             let system_prompt = self.system_prompt(&run, &repo, &rdir, job.role).await?;
-            let resources = repo.settings.resources.clone().unwrap_or_else(|| settings.resources.clone());
+            let resources = repo
+                .settings
+                .resources
+                .clone()
+                .unwrap_or_else(|| settings.resources.clone());
             let spec = AgentContainerSpec {
                 run_id: run.id.clone(),
                 stage_id: ctx.stage_id,
@@ -189,10 +270,16 @@ impl Orchestrator {
                 cpus: resources.cpus,
                 memory_mb: resources.memory_mb,
             };
-            let mut container = runtime.start_agent(&spec).await.context("starting the agent container")?;
-            let result = self.converse(ctx, &runtime, &mut container, &job, &artifacts_dir, cancel).await;
+            let mut container = runtime
+                .start_agent(&spec)
+                .await
+                .context("starting the agent container")?;
+            let result = self
+                .converse(ctx, &runtime, &mut container, &job, &artifacts_dir, cancel)
+                .await;
             if ctx.usage().is_none()
-                && let Ok(Ok(usage)) = tokio::time::timeout(Duration::from_secs(5), container.pi.session_stats()).await
+                && let Ok(Ok(usage)) =
+                    tokio::time::timeout(Duration::from_secs(5), container.pi.session_stats()).await
             {
                 // Cancelled or failed before settling: still account for what was spent.
                 ctx.emit(StageEventBody::Usage { usage });
@@ -233,8 +320,18 @@ impl Orchestrator {
                 }
             },
             None => {
-                if !git::diff_text(&workspace, &start_sha).await?.trim().is_empty() {
-                    ctx.log("warn", format!("discarding workspace changes made by the {}", job.role.as_str()));
+                if !git::diff_text(&workspace, &start_sha)
+                    .await?
+                    .trim()
+                    .is_empty()
+                {
+                    ctx.log(
+                        "warn",
+                        format!(
+                            "discarding workspace changes made by the {}",
+                            job.role.as_str()
+                        ),
+                    );
                 }
                 git::reset_hard(&workspace, &start_sha).await?;
                 start_sha.clone()
@@ -255,15 +352,34 @@ impl Orchestrator {
         cancel: &CancellationToken,
     ) -> Result<Collected> {
         let mut on_event = |body: StageEventBody| ctx.emit(body);
-        settle(container.pi.prompt_and_wait(&job.task, cancel, &mut on_event).await?)?;
+        settle(
+            container
+                .pi
+                .prompt_and_wait(&job.task, cancel, &mut on_event)
+                .await?,
+        )?;
         let collected = match collect(job, artifacts_dir) {
             Ok(c) => c,
             Err(problems) => {
-                ctx.log("warn", format!("output files invalid, asking the agent to fix them:\n{}", problems.join("\n")));
+                ctx.log(
+                    "warn",
+                    format!(
+                        "output files invalid, asking the agent to fix them:\n{}",
+                        problems.join("\n")
+                    ),
+                );
                 let fix = tasks::artifact_fix_message(&problems);
-                settle(container.pi.prompt_and_wait(&fix, cancel, &mut on_event).await?)?;
+                settle(
+                    container
+                        .pi
+                        .prompt_and_wait(&fix, cancel, &mut on_event)
+                        .await?,
+                )?;
                 collect(job, artifacts_dir).map_err(|problems| {
-                    anyhow!("the agent did not produce valid output files:\n{}", problems.join("\n"))
+                    anyhow!(
+                        "the agent did not produce valid output files:\n{}",
+                        problems.join("\n")
+                    )
                 })?
             }
         };
@@ -276,19 +392,42 @@ impl Orchestrator {
             };
             let mut output = result.output;
             if result.timed_out {
-                output.push_str(&format!("\n[timed out after {} minutes]", VALIDATION_TIMEOUT.as_secs() / 60));
+                output.push_str(&format!(
+                    "\n[timed out after {} minutes]",
+                    VALIDATION_TIMEOUT.as_secs() / 60
+                ));
             }
             let output = tail(&output, VALIDATION_OUTPUT_KEEP).to_owned();
-            let level = if result.exit_code == 0 { "info" } else { "warn" };
-            ctx.log(level, format!("validation: `{command}` exited with {}", result.exit_code));
-            let v = NewValidation { command: command.clone(), source: "configured".into(), exit_code: result.exit_code, output };
-            self.db.insert_validation(&ctx.run_id, ctx.stage_id, v).await?;
+            let level = if result.exit_code == 0 {
+                "info"
+            } else {
+                "warn"
+            };
+            ctx.log(
+                level,
+                format!("validation: `{command}` exited with {}", result.exit_code),
+            );
+            let v = NewValidation {
+                command: command.clone(),
+                source: "configured".into(),
+                exit_code: result.exit_code,
+                output,
+            };
+            self.db
+                .insert_validation(&ctx.run_id, ctx.stage_id, v)
+                .await?;
         }
         Ok(collected)
     }
 
     /// Store stage results that only count once the stage succeeded.
-    async fn persist(&self, ctx: &StageCtx, step: &Step, job: &Job, collected: Collected) -> Result<()> {
+    async fn persist(
+        &self,
+        ctx: &StageCtx,
+        step: &Step,
+        job: &Job,
+        collected: Collected,
+    ) -> Result<()> {
         let record_reported = |reported: Option<Vec<ReportedCommand>>| async move {
             for c in reported.unwrap_or_default() {
                 let v = NewValidation {
@@ -297,21 +436,37 @@ impl Orchestrator {
                     exit_code: c.exit_code,
                     output: "(reported by the agent)".into(),
                 };
-                self.db.insert_validation(&ctx.run_id, ctx.stage_id, v).await?;
+                self.db
+                    .insert_validation(&ctx.run_id, ctx.stage_id, v)
+                    .await?;
             }
             anyhow::Ok(())
         };
         match collected {
             Collected::Plan(plan) => {
-                let pv = self.db.insert_plan_version(&ctx.run_id, plan, PlanAuthor::Planner, job.plan_feedback.clone()).await?;
+                let pv = self
+                    .db
+                    .insert_plan_version(
+                        &ctx.run_id,
+                        plan,
+                        PlanAuthor::Planner,
+                        job.plan_feedback.clone(),
+                    )
+                    .await?;
                 ctx.log("info", format!("plan version {} saved", pv.version));
             }
             Collected::Implementation { summary, reported } => {
                 ctx.log("summary", summary);
                 record_reported(reported).await?;
             }
-            Collected::Review { findings, summary, reported } => {
-                let Step::Reviewer(pass) = step else { bail!("review output from a non-review stage") };
+            Collected::Review {
+                findings,
+                summary,
+                reported,
+            } => {
+                let Step::Reviewer(pass) = step else {
+                    bail!("review output from a non-review stage")
+                };
                 let counts = |s: FindingStatus| findings.iter().filter(|f| f.status == s).count();
                 ctx.log(
                     "info",
@@ -323,12 +478,18 @@ impl Orchestrator {
                         counts(FindingStatus::Open)
                     ),
                 );
-                self.db.insert_findings(&ctx.run_id, ctx.stage_id, *pass, findings).await?;
+                self.db
+                    .insert_findings(&ctx.run_id, ctx.stage_id, *pass, findings)
+                    .await?;
                 ctx.log("summary", summary);
                 record_reported(reported).await?;
             }
             Collected::Pr(pr) => {
-                let patch = RunPatch { pr_title: Some(pr.title), pr_body: Some(pr.body), ..Default::default() };
+                let patch = RunPatch {
+                    pr_title: Some(pr.title),
+                    pr_body: Some(pr.body),
+                    ..Default::default()
+                };
                 self.db.update_run(&ctx.run_id, patch).await?;
             }
         }
@@ -361,7 +522,11 @@ impl Orchestrator {
             anyhow::Ok(Some(diff).filter(|d| !d.trim().is_empty()))
         };
         let plan = || async {
-            self.db.latest_plan(&run.id).await?.map(|p| p.content).context("the run has no plan")
+            self.db
+                .latest_plan(&run.id)
+                .await?
+                .map(|p| p.content)
+                .context("the run has no plan")
         };
         let feedback = |id: Option<Id>| async move {
             match id {
@@ -384,7 +549,10 @@ impl Orchestrator {
                     expected: vec![tasks::PLAN_FILE.into()],
                     configured_validation: Vec::new(),
                     commit_message: None,
-                    plan_feedback: params.plan_feedback.clone().or_else(|| change_feedback.map(|f| feedback_text(&f))),
+                    plan_feedback: params
+                        .plan_feedback
+                        .clone()
+                        .or_else(|| change_feedback.map(|f| feedback_text(&f))),
                 }
             }
             Step::Implementer(params) => {
@@ -408,7 +576,8 @@ impl Orchestrator {
                 }
             }
             Step::Reviewer(pass) => {
-                let (previous_findings, validation_failures, change_feedback) = self.review_context(&run.id, *pass).await?;
+                let (previous_findings, validation_failures, change_feedback) =
+                    self.review_context(&run.id, *pass).await?;
                 let input = tasks::ReviewerInput {
                     plan: plan().await?,
                     pass: *pass,
@@ -419,7 +588,10 @@ impl Orchestrator {
                     change_feedback,
                     validation_commands: validation.clone(),
                 };
-                let mut expected = vec![tasks::findings_file(*pass), tasks::review_summary_file(*pass)];
+                let mut expected = vec![
+                    tasks::findings_file(*pass),
+                    tasks::review_summary_file(*pass),
+                ];
                 if validation.is_empty() {
                     expected.push(tasks::VALIDATION_COMMANDS_FILE.into());
                 }
@@ -457,10 +629,17 @@ impl Orchestrator {
     async fn review_loop(&self, run_id: &str) -> Result<(Option<Stage>, Vec<Stage>)> {
         let stages = self.db.list_stages(run_id).await?;
         let ok = |s: &&Stage| s.status == StageStatus::Succeeded;
-        let implementer_idx = stages.iter().rposition(|s| s.kind == StageKind::Implementer && s.status == StageStatus::Succeeded);
+        let implementer_idx = stages
+            .iter()
+            .rposition(|s| s.kind == StageKind::Implementer && s.status == StageStatus::Succeeded);
         let implementer = implementer_idx.map(|i| stages[i].clone());
         let start = implementer_idx.map_or(0, |i| i + 1);
-        let passes = stages[start..].iter().filter(ok).filter(|s| s.kind == StageKind::Reviewer).cloned().collect();
+        let passes = stages[start..]
+            .iter()
+            .filter(ok)
+            .filter(|s| s.kind == StageKind::Reviewer)
+            .cloned()
+            .collect();
         Ok((implementer, passes))
     }
 
@@ -476,9 +655,20 @@ impl Orchestrator {
         for s in &earlier {
             findings.extend(self.db.stage_findings(s.id).await?);
         }
-        let previous = earlier.iter().rev().find(|s| s.iteration == pass - 1).copied().or(implementer.as_ref());
+        let previous = earlier
+            .iter()
+            .rev()
+            .find(|s| s.iteration == pass - 1)
+            .copied()
+            .or(implementer.as_ref());
         let failures = match previous {
-            Some(s) => self.db.stage_validations(s.id).await?.into_iter().filter(|v| !v.ok).collect(),
+            Some(s) => self
+                .db
+                .stage_validations(s.id)
+                .await?
+                .into_iter()
+                .filter(|v| !v.ok)
+                .collect(),
             None => Vec::new(),
         };
         let change_feedback = match &implementer {
@@ -495,7 +685,13 @@ impl Orchestrator {
     async fn pr_context(&self, run_id: &str) -> Result<(Vec<Finding>, Vec<ValidationResult>)> {
         let (implementer, passes) = self.review_loop(run_id).await?;
         let open = match passes.last() {
-            Some(s) => self.db.stage_findings(s.id).await?.into_iter().filter(|f| f.status == FindingStatus::Open).collect(),
+            Some(s) => self
+                .db
+                .stage_findings(s.id)
+                .await?
+                .into_iter()
+                .filter(|f| f.status == FindingStatus::Open)
+                .collect(),
             None => Vec::new(),
         };
         let validations = match passes.last().or(implementer.as_ref()) {
@@ -505,12 +701,24 @@ impl Orchestrator {
         Ok((open, validations))
     }
 
-    async fn system_prompt(&self, run: &Run, repo: &Repo, rdir: &Path, role: Role) -> Result<String> {
+    async fn system_prompt(
+        &self,
+        run: &Run,
+        repo: &Repo,
+        rdir: &Path,
+        role: Role,
+    ) -> Result<String> {
         let sources = PromptSources {
             run_override: prompts::run_override(&run.overrides.prompts, role).map(str::to_owned),
             repo_file: repo_config::prompt_override(&rdir.join("base"), role)?,
-            repo_stored: self.db.latest_prompt(role, PromptScope::Repo, Some(repo.id)).await?,
-            global_stored: self.db.latest_prompt(role, PromptScope::Global, None).await?,
+            repo_stored: self
+                .db
+                .latest_prompt(role, PromptScope::Repo, Some(repo.id))
+                .await?,
+            global_stored: self
+                .db
+                .latest_prompt(role, PromptScope::Global, None)
+                .await?,
         };
         Ok(prompts::resolve_system_prompt(role, sources))
     }
@@ -532,11 +740,17 @@ impl Orchestrator {
         {
             return Ok(tag);
         }
-        ctx.log("warn", "the run's agent image is missing; rebuilding it from the base commit");
+        ctx.log(
+            "warn",
+            "the run's agent image is missing; rebuilding it from the base commit",
+        );
         let src = run_dir(&self.data_dir, &run.id).join("image-src");
         super::workspace::export_commit(workspace, base_sha, &src).await?;
         let log = |line: String| ctx.log("info", line);
-        let spec = ImageSpec { workspace: src.clone(), pi_version: settings.pi_version.clone() };
+        let spec = ImageSpec {
+            workspace: src.clone(),
+            pi_version: settings.pi_version.clone(),
+        };
         let result = tokio::select! {
             biased;
             _ = cancel.cancelled() => Err(anyhow!(Cancelled)),
@@ -544,7 +758,15 @@ impl Orchestrator {
         };
         let _ = std::fs::remove_dir_all(&src);
         let tag = result?;
-        self.db.update_run(&run.id, RunPatch { image: Some(tag.clone()), ..Default::default() }).await?;
+        self.db
+            .update_run(
+                &run.id,
+                RunPatch {
+                    image: Some(tag.clone()),
+                    ..Default::default()
+                },
+            )
+            .await?;
         Ok(tag)
     }
 }
@@ -564,7 +786,9 @@ fn collect(job: &Job, dir: &Path) -> Result<Collected, Problems> {
             return None;
         }
         let name = tasks::VALIDATION_COMMANDS_FILE;
-        match artifacts::read(dir, name).and_then(|t| artifacts::parse_validation_commands(name, &t)) {
+        match artifacts::read(dir, name)
+            .and_then(|t| artifacts::parse_validation_commands(name, &t))
+        {
             Ok(c) => Some(c),
             Err(p) => {
                 problems.extend(p);
@@ -574,23 +798,44 @@ fn collect(job: &Job, dir: &Path) -> Result<Collected, Problems> {
     };
     let mut problems = Problems::new();
     let collected = match job.role {
-        Role::Planner => artifacts::markdown(dir, tasks::PLAN_FILE).map(Collected::Plan).map_err(|p| problems.extend(p)).ok(),
+        Role::Planner => artifacts::markdown(dir, tasks::PLAN_FILE)
+            .map(Collected::Plan)
+            .map_err(|p| problems.extend(p))
+            .ok(),
         Role::Implementer => {
-            let summary = artifacts::markdown(dir, tasks::IMPLEMENTATION_SUMMARY_FILE).map_err(|p| problems.extend(p)).ok();
+            let summary = artifacts::markdown(dir, tasks::IMPLEMENTATION_SUMMARY_FILE)
+                .map_err(|p| problems.extend(p))
+                .ok();
             let reported = reported(&mut problems);
             summary.map(|summary| Collected::Implementation { summary, reported })
         }
         Role::Reviewer => {
-            let pass_files = job.expected.iter().find(|n| n.starts_with("findings-pass-")).cloned().unwrap_or_default();
-            let summary_file = job.expected.iter().find(|n| n.starts_with("review-summary-pass-")).cloned().unwrap_or_default();
+            let pass_files = job
+                .expected
+                .iter()
+                .find(|n| n.starts_with("findings-pass-"))
+                .cloned()
+                .unwrap_or_default();
+            let summary_file = job
+                .expected
+                .iter()
+                .find(|n| n.starts_with("review-summary-pass-"))
+                .cloned()
+                .unwrap_or_default();
             let findings = artifacts::read(dir, &pass_files)
                 .and_then(|t| artifacts::parse_findings(&pass_files, &t))
                 .map_err(|p| problems.extend(p))
                 .ok();
-            let summary = artifacts::markdown(dir, &summary_file).map_err(|p| problems.extend(p)).ok();
+            let summary = artifacts::markdown(dir, &summary_file)
+                .map_err(|p| problems.extend(p))
+                .ok();
             let reported = reported(&mut problems);
             match (findings, summary) {
-                (Some(findings), Some(summary)) => Some(Collected::Review { findings, summary, reported }),
+                (Some(findings), Some(summary)) => Some(Collected::Review {
+                    findings,
+                    summary,
+                    reported,
+                }),
                 _ => None,
             }
         }
@@ -609,7 +854,12 @@ fn collect(job: &Job, dir: &Path) -> Result<Collected, Problems> {
 /// Repo-settings ∪ config.toml validation commands, in order, deduplicated.
 fn validation_commands(repo: &Repo, config: &RepoConfig) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for c in repo.settings.validation_commands.iter().chain(&config.validation_commands) {
+    for c in repo
+        .settings
+        .validation_commands
+        .iter()
+        .chain(&config.validation_commands)
+    {
         let c = c.trim();
         if !c.is_empty() && !out.iter().any(|o| o == c) {
             out.push(c.to_owned());
@@ -619,7 +869,13 @@ fn validation_commands(repo: &Repo, config: &RepoConfig) -> Vec<String> {
 }
 
 fn allowlist(settings: &GlobalSettings, repo: &Repo, config: &RepoConfig) -> Vec<String> {
-    settings.default_allowlist.iter().chain(&repo.settings.allowlist).chain(&config.network_allow).cloned().collect()
+    settings
+        .default_allowlist
+        .iter()
+        .chain(&repo.settings.allowlist)
+        .chain(&config.network_allow)
+        .cloned()
+        .collect()
 }
 
 pub(crate) fn load_base_config(rdir: &Path) -> Result<RepoConfig> {
@@ -629,14 +885,24 @@ pub(crate) fn load_base_config(rdir: &Path) -> Result<RepoConfig> {
 /// Read-only git metadata: the workspace's `.git` (dir for clones, file for worktrees) and, for
 /// worktrees, the repo's common dir at its identical host path.
 async fn git_mounts(workspace: &Path) -> Result<Vec<Mount>> {
-    let mut mounts = vec![Mount { host: workspace.join(".git"), container: format!("{CONTAINER_WORKSPACE}/.git"), read_only: true }];
+    let mut mounts = vec![Mount {
+        host: workspace.join(".git"),
+        container: format!("{CONTAINER_WORKSPACE}/.git"),
+        read_only: true,
+    }];
     // Mount at the path git reports (the one recorded in the worktree's `.git` file); compare
     // canonical paths to tell clones (common dir inside the workspace) from worktrees.
     let common = git::common_dir(workspace).await?;
     let canonical = common.canonicalize().unwrap_or_else(|_| common.clone());
-    let ws = workspace.canonicalize().unwrap_or_else(|_| workspace.to_path_buf());
+    let ws = workspace
+        .canonicalize()
+        .unwrap_or_else(|_| workspace.to_path_buf());
     if !canonical.starts_with(&ws) {
-        mounts.push(Mount { host: canonical, container: common.to_string_lossy().into_owned(), read_only: true });
+        mounts.push(Mount {
+            host: canonical,
+            container: common.to_string_lossy().into_owned(),
+            read_only: true,
+        });
     }
     Ok(mounts)
 }

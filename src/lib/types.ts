@@ -1,4 +1,4 @@
-// Mirror of src-tauri/src/types.rs. Keep in sync.
+// Mirror of src-tauri/src/types/. Keep in sync.
 
 export type RunId = string;
 export type Id = number;
