@@ -1,6 +1,6 @@
 //! SQLite persistence (`<data>/db.sqlite`, WAL). Access is serialized through one connection on a
-//! blocking thread (`Database::call` runs closures via `spawn_blocking`). Schema migrations are applied in
-//! order and tracked with `PRAGMA user_version`.
+//! blocking thread (`Database::call` runs closures via `spawn_blocking`). Schema migrations
+//! (`migrations/*.sql`) are applied in order and tracked with `PRAGMA user_version`.
 //!
 //! Tables:
 //! - `settings(id=1, json)`                        GlobalSettings (seeded with `default_settings`)
