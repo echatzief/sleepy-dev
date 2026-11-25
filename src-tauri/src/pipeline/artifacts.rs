@@ -38,10 +38,15 @@ pub fn read(dir: &Path, name: &str) -> Result<String, Problems> {
         return Err(vec![format!("`{name}` is not a regular file")]);
     }
     if meta.len() > MAX_ARTIFACT_BYTES {
-        return Err(vec![format!("`{name}` is larger than {} bytes", MAX_ARTIFACT_BYTES)]);
+        return Err(vec![format!(
+            "`{name}` is larger than {} bytes",
+            MAX_ARTIFACT_BYTES
+        )]);
     }
     match std::fs::read(&path) {
-        Ok(bytes) => String::from_utf8(bytes).map_err(|_| vec![format!("`{name}` is not valid UTF-8")]),
+        Ok(bytes) => {
+            String::from_utf8(bytes).map_err(|_| vec![format!("`{name}` is not valid UTF-8")])
+        }
         Err(e) => Err(vec![format!("`{name}` could not be read: {e}")]),
     }
 }
@@ -63,7 +68,9 @@ fn parse_json(name: &str, text: &str) -> Result<Value, Problems> {
 pub fn parse_findings(name: &str, text: &str) -> Result<Vec<NewFinding>, Problems> {
     let root = parse_json(name, text)?;
     let Some(items) = root.get("findings").and_then(Value::as_array) else {
-        return Err(vec![format!("`{name}` must be an object with a `findings` array")]);
+        return Err(vec![format!(
+            "`{name}` must be an object with a `findings` array"
+        )]);
     };
     let mut problems = Vec::new();
     let mut findings = Vec::new();
@@ -73,14 +80,24 @@ pub fn parse_findings(name: &str, text: &str) -> Result<Vec<NewFinding>, Problem
             problems.push(format!("{at} is not an object"));
             continue;
         };
-        let text_field = |key: &str| obj.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
-        let severity = match text_field("severity").map(str::to_ascii_lowercase).as_deref() {
+        let text_field = |key: &str| {
+            obj.get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        };
+        let severity = match text_field("severity")
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
             Some("critical") => Some(Severity::Critical),
             Some("major") => Some(Severity::Major),
             Some("minor") => Some(Severity::Minor),
             Some("nit") => Some(Severity::Nit),
             _ => {
-                problems.push(format!("{at}.severity must be one of critical, major, minor, nit"));
+                problems.push(format!(
+                    "{at}.severity must be one of critical, major, minor, nit"
+                ));
                 None
             }
         };
@@ -103,8 +120,13 @@ pub fn parse_findings(name: &str, text: &str) -> Result<Vec<NewFinding>, Problem
         }
         let file = match obj.get("file") {
             None | Some(Value::Null) => None,
-            Some(Value::String(s)) => Some(s.trim().trim_start_matches("./").trim_start_matches("/workspace/").to_owned())
-                .filter(|s| !s.is_empty()),
+            Some(Value::String(s)) => Some(
+                s.trim()
+                    .trim_start_matches("./")
+                    .trim_start_matches("/workspace/")
+                    .to_owned(),
+            )
+            .filter(|s| !s.is_empty()),
             Some(_) => {
                 problems.push(format!("{at}.file must be a string or null"));
                 None
@@ -121,10 +143,16 @@ pub fn parse_findings(name: &str, text: &str) -> Result<Vec<NewFinding>, Problem
             },
         };
         let reason = text_field("reason").map(str::to_owned);
-        if matches!(status, Some(FindingStatus::Dismissed | FindingStatus::Open)) && reason.is_none() {
-            problems.push(format!("{at}.reason is required for dismissed and open findings"));
+        if matches!(status, Some(FindingStatus::Dismissed | FindingStatus::Open))
+            && reason.is_none()
+        {
+            problems.push(format!(
+                "{at}.reason is required for dismissed and open findings"
+            ));
         }
-        if let (Some(severity), Some(status), Some(title), Some(description)) = (severity, status, title, description) {
+        if let (Some(severity), Some(status), Some(title), Some(description)) =
+            (severity, status, title, description)
+        {
             findings.push(NewFinding {
                 severity,
                 file,
@@ -136,14 +164,22 @@ pub fn parse_findings(name: &str, text: &str) -> Result<Vec<NewFinding>, Problem
             });
         }
     }
-    if problems.is_empty() { Ok(findings) } else { Err(problems) }
+    if problems.is_empty() {
+        Ok(findings)
+    } else {
+        Err(problems)
+    }
 }
 
 /// `{"title": "...", "body": "..."}`.
 pub fn parse_pr(name: &str, text: &str) -> Result<PrArtifact, Problems> {
     let root = parse_json(name, text)?;
     let mut problems = Vec::new();
-    let title = root.get("title").and_then(Value::as_str).map(str::trim).unwrap_or_default();
+    let title = root
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default();
     if title.is_empty() {
         problems.push(format!("`{name}` needs a non-empty string `title`"));
     } else if title.contains('\n') {
@@ -151,11 +187,24 @@ pub fn parse_pr(name: &str, text: &str) -> Result<PrArtifact, Problems> {
     } else if title.chars().count() > 255 {
         problems.push(format!("`{name}` title must be at most 255 characters"));
     }
-    let body = root.get("body").and_then(Value::as_str).map(str::trim).unwrap_or_default();
+    let body = root
+        .get("body")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default();
     if body.is_empty() {
-        problems.push(format!("`{name}` needs a non-empty string `body` (Markdown)"));
+        problems.push(format!(
+            "`{name}` needs a non-empty string `body` (Markdown)"
+        ));
     }
-    if problems.is_empty() { Ok(PrArtifact { title: title.to_owned(), body: body.to_owned() }) } else { Err(problems) }
+    if problems.is_empty() {
+        Ok(PrArtifact {
+            title: title.to_owned(),
+            body: body.to_owned(),
+        })
+    } else {
+        Err(problems)
+    }
 }
 
 /// `[{"command": "...", "exitCode": 0}]`.
@@ -167,14 +216,25 @@ pub fn parse_validation_commands(name: &str, text: &str) -> Result<Vec<ReportedC
     let mut problems = Vec::new();
     let mut commands = Vec::new();
     for (i, item) in items.iter().enumerate() {
-        let command = item.get("command").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+        let command = item
+            .get("command")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         let exit_code = item.get("exitCode").and_then(Value::as_i64);
         match (command, exit_code) {
-            (Some(command), Some(exit_code)) => commands.push(ReportedCommand { command: command.to_owned(), exit_code }),
+            (Some(command), Some(exit_code)) => commands.push(ReportedCommand {
+                command: command.to_owned(),
+                exit_code,
+            }),
             _ => problems.push(format!(
                 "`{name}`[{i}] must be {{\"command\": <non-empty string>, \"exitCode\": <integer>}}"
             )),
         }
     }
-    if problems.is_empty() { Ok(commands) } else { Err(problems) }
+    if problems.is_empty() {
+        Ok(commands)
+    } else {
+        Err(problems)
+    }
 }

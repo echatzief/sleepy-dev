@@ -8,11 +8,11 @@ use tokio_util::sync::CancellationToken;
 
 use super::stage::{StageCtx, load_base_config};
 use super::{Cancelled, Orchestrator};
+use crate::config::secrets;
 use crate::db::RunPatch;
+use crate::git::host as githost;
 use crate::git::{self, GitAuth};
-use crate::githost;
 use crate::runtime::ImageSpec;
-use crate::secrets;
 use crate::state::run_dir;
 use crate::types::*;
 
@@ -20,7 +20,11 @@ use crate::types::*;
 const CONFIG_DIR: &str = ".jobless-developer";
 
 impl Orchestrator {
-    pub(crate) async fn prepare(&self, ctx: &StageCtx, cancel: &CancellationToken) -> Result<Option<String>> {
+    pub(crate) async fn prepare(
+        &self,
+        ctx: &StageCtx,
+        cancel: &CancellationToken,
+    ) -> Result<Option<String>> {
         let run = self.db.get_run(&ctx.run_id).await?;
         let repo = self.db.get_repo(run.repo_id).await?;
         let settings = self.db.get_settings().await?;
@@ -39,18 +43,36 @@ impl Orchestrator {
             _ => {
                 let sha = match repo.kind {
                     RepoKind::Local => {
-                        let local = PathBuf::from(repo.local_path.as_deref().context("local repo has no path")?);
-                        ctx.log("info", format!("creating worktree of {} on branch {} from {}", local.display(), run.branch, run.base_branch));
+                        let local = PathBuf::from(
+                            repo.local_path
+                                .as_deref()
+                                .context("local repo has no path")?,
+                        );
+                        ctx.log(
+                            "info",
+                            format!(
+                                "creating worktree of {} on branch {} from {}",
+                                local.display(),
+                                run.branch,
+                                run.base_branch
+                            ),
+                        );
                         git::create_worktree(&local, &ws, &run.branch, &run.base_branch).await?
                     }
                     RepoKind::Remote => {
-                        let url = repo.remote_url.as_deref().context("remote repo has no URL")?;
+                        let url = repo
+                            .remote_url
+                            .as_deref()
+                            .context("remote repo has no URL")?;
                         if ws.exists() {
-                            tokio::fs::remove_dir_all(&ws).await.with_context(|| format!("removing stale {}", ws.display()))?;
+                            tokio::fs::remove_dir_all(&ws)
+                                .await
+                                .with_context(|| format!("removing stale {}", ws.display()))?;
                         }
                         let auth = self.repo_auth(&repo).await?;
                         ctx.log("info", format!("cloning {url} ({})", run.base_branch));
-                        git::clone_remote(url, auth.as_ref(), &ws, &run.branch, &run.base_branch).await?
+                        git::clone_remote(url, auth.as_ref(), &ws, &run.branch, &run.base_branch)
+                            .await?
                     }
                 };
                 let patch = RunPatch {
@@ -64,7 +86,13 @@ impl Orchestrator {
                 sha
             }
         };
-        let ws = PathBuf::from(self.db.get_run(&run.id).await?.workspace_path.context("workspace path missing")?);
+        let ws = PathBuf::from(
+            self.db
+                .get_run(&run.id)
+                .await?
+                .workspace_path
+                .context("workspace path missing")?,
+        );
 
         snapshot_config(&ws, &rdir.join("base")).await?;
         let config = load_base_config(&rdir)?;
@@ -72,17 +100,33 @@ impl Orchestrator {
 
         ctx.log("info", "ensuring the agent image");
         let log = |line: String| ctx.log("info", line);
-        let spec = ImageSpec { workspace: ws.clone(), pi_version: settings.pi_version.clone() };
+        let spec = ImageSpec {
+            workspace: ws.clone(),
+            pi_version: settings.pi_version.clone(),
+        };
         let image = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err(anyhow!(Cancelled)),
             r = runtime.ensure_agent_image(&spec, &log) => r.context("building the agent image")?,
         };
-        self.db.update_run(&run.id, RunPatch { image: Some(image.clone()), ..Default::default() }).await?;
+        self.db
+            .update_run(
+                &run.id,
+                RunPatch {
+                    image: Some(image.clone()),
+                    ..Default::default()
+                },
+            )
+            .await?;
         ctx.log("info", format!("agent image {image}"));
 
-        let allowlist: Vec<String> =
-            settings.default_allowlist.iter().chain(&repo.settings.allowlist).chain(&config.network_allow).cloned().collect();
+        let allowlist: Vec<String> = settings
+            .default_allowlist
+            .iter()
+            .chain(&repo.settings.allowlist)
+            .chain(&config.network_allow)
+            .cloned()
+            .collect();
         tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err(anyhow!(Cancelled)),
@@ -92,26 +136,55 @@ impl Orchestrator {
         Ok(Some(base_sha))
     }
 
-    pub(crate) async fn push(&self, ctx: &StageCtx, cancel: &CancellationToken) -> Result<Option<String>> {
+    pub(crate) async fn push(
+        &self,
+        ctx: &StageCtx,
+        cancel: &CancellationToken,
+    ) -> Result<Option<String>> {
         let run = self.db.get_run(&ctx.run_id).await?;
         let repo = self.db.get_repo(run.repo_id).await?;
         self.db.start_stage(ctx.stage_id, None).await?;
         self.touch(&run.id).await;
-        let ws = PathBuf::from(run.workspace_path.as_deref().context("the run has no workspace")?);
-        let title = run.pr_title.clone().filter(|t| !t.trim().is_empty()).context("the pull request has no title")?;
+        let ws = PathBuf::from(
+            run.workspace_path
+                .as_deref()
+                .context("the run has no workspace")?,
+        );
+        let title = run
+            .pr_title
+            .clone()
+            .filter(|t| !t.trim().is_empty())
+            .context("the pull request has no title")?;
         let body = run.pr_body.clone().unwrap_or_default();
         let (account, remote_url) = self.push_target(&repo).await?;
         let token = host_token(account.id).await?;
-        let auth = GitAuth { username: githost::git_username(account.kind).to_owned(), token: token.clone() };
+        let auth = GitAuth {
+            username: githost::git_username(account.kind).to_owned(),
+            token: token.clone(),
+        };
         let head = git::head_sha(&ws).await?;
 
-        ctx.log("info", format!("pushing {} ({}) to {remote_url}", run.branch, &head[..head.len().min(10)]));
+        ctx.log(
+            "info",
+            format!(
+                "pushing {} ({}) to {remote_url}",
+                run.branch,
+                &head[..head.len().min(10)]
+            ),
+        );
         tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err(anyhow!(Cancelled)),
             r = git::push(&ws, &remote_url, &run.branch, &auth) => r?,
         };
-        ctx.log("info", format!("opening the {} against {}", pr_noun(account.kind), run.base_branch));
+        ctx.log(
+            "info",
+            format!(
+                "opening the {} against {}",
+                pr_noun(account.kind),
+                run.base_branch
+            ),
+        );
         let url = githost::create_pull_request(
             &account,
             &token,
@@ -124,7 +197,15 @@ impl Orchestrator {
         )
         .await?;
         ctx.log("info", format!("opened {url}"));
-        self.db.update_run(&run.id, RunPatch { pr_url: Some(url), ..Default::default() }).await?;
+        self.db
+            .update_run(
+                &run.id,
+                RunPatch {
+                    pr_url: Some(url),
+                    ..Default::default()
+                },
+            )
+            .await?;
         Ok(Some(head))
     }
 
@@ -140,25 +221,39 @@ impl Orchestrator {
         };
         let accounts = self.db.list_host_accounts().await?;
         if let Some(id) = repo.host_account_id {
-            let account = accounts.iter().find(|a| a.id == id).context("the repository's host account was deleted")?;
+            let account = accounts
+                .iter()
+                .find(|a| a.id == id)
+                .context("the repository's host account was deleted")?;
             if !githost::matches_account(account, &remote_url) {
-                bail!("remote {remote_url} does not belong to host account {} ({})", account.label, account.base_url);
+                bail!(
+                    "remote {remote_url} does not belong to host account {} ({})",
+                    account.label,
+                    account.base_url
+                );
             }
             return Ok((account.clone(), remote_url));
         }
         let account = accounts
             .into_iter()
             .find(|a| githost::matches_account(a, &remote_url))
-            .with_context(|| format!("no host account matches {remote_url}; add one in Settings"))?;
+            .with_context(|| {
+                format!("no host account matches {remote_url}; add one in Settings")
+            })?;
         Ok((account, remote_url))
     }
 
     /// Git HTTPS credentials of a repo's host account, if it has one.
     pub(crate) async fn repo_auth(&self, repo: &Repo) -> Result<Option<GitAuth>> {
-        let Some(id) = repo.host_account_id else { return Ok(None) };
+        let Some(id) = repo.host_account_id else {
+            return Ok(None);
+        };
         let account = self.db.get_host_account(id).await?;
         let token = host_token(id).await?;
-        Ok(Some(GitAuth { username: githost::git_username(account.kind).to_owned(), token }))
+        Ok(Some(GitAuth {
+            username: githost::git_username(account.kind).to_owned(),
+            token,
+        }))
     }
 
     /// Delete the run's workspace (worktree or clone) and transient dirs; keeps artifacts.
@@ -167,7 +262,9 @@ impl Orchestrator {
         for transient in ["pi", "image-src"] {
             let _ = tokio::fs::remove_dir_all(rdir.join(transient)).await;
         }
-        let Some(ws) = run.workspace_path.as_deref().map(PathBuf::from) else { return Ok(()) };
+        let Some(ws) = run.workspace_path.as_deref().map(PathBuf::from) else {
+            return Ok(());
+        };
         let repo = self.db.get_repo(run.repo_id).await?;
         match (repo.kind, &repo.local_path) {
             (RepoKind::Local, Some(local)) if Path::new(local).exists() => {
@@ -175,17 +272,29 @@ impl Orchestrator {
             }
             _ => {
                 if ws.exists() {
-                    tokio::fs::remove_dir_all(&ws).await.with_context(|| format!("removing {}", ws.display()))?;
+                    tokio::fs::remove_dir_all(&ws)
+                        .await
+                        .with_context(|| format!("removing {}", ws.display()))?;
                 }
             }
         }
-        self.db.update_run(&run.id, RunPatch { workspace_path: Some(None), ..Default::default() }).await?;
+        self.db
+            .update_run(
+                &run.id,
+                RunPatch {
+                    workspace_path: Some(None),
+                    ..Default::default()
+                },
+            )
+            .await?;
         Ok(())
     }
 }
 
 pub(crate) async fn host_token(account_id: Id) -> Result<String> {
-    tokio::task::spawn_blocking(move || secrets::get_host_token(account_id)).await.context("Keychain task panicked")?
+    tokio::task::spawn_blocking(move || secrets::get_host_token(account_id))
+        .await
+        .context("Keychain task panicked")?
 }
 
 fn pr_noun(kind: HostKind) -> &'static str {
@@ -200,7 +309,8 @@ async fn snapshot_config(workspace: &Path, dest: &Path) -> Result<()> {
     let (src, dest) = (workspace.join(CONFIG_DIR), dest.to_path_buf());
     tokio::task::spawn_blocking(move || {
         if dest.exists() {
-            std::fs::remove_dir_all(&dest).with_context(|| format!("removing {}", dest.display()))?;
+            std::fs::remove_dir_all(&dest)
+                .with_context(|| format!("removing {}", dest.display()))?;
         }
         std::fs::create_dir_all(&dest)?;
         if std::fs::symlink_metadata(&src).is_ok_and(|m| m.is_dir()) {
@@ -220,7 +330,8 @@ fn copy_tree(src: &Path, dest: &Path) -> Result<()> {
         if ft.is_dir() {
             copy_tree(&entry.path(), &target)?;
         } else if ft.is_file() {
-            std::fs::copy(entry.path(), &target).with_context(|| format!("copying {}", entry.path().display()))?;
+            std::fs::copy(entry.path(), &target)
+                .with_context(|| format!("copying {}", entry.path().display()))?;
         }
     }
     Ok(())
@@ -237,7 +348,10 @@ pub(crate) async fn export_commit(workspace: &Path, sha: &str, dest: &Path) -> R
         .await
         .context("running git archive")?;
     if !out.status.success() {
-        bail!("git archive {sha} failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+        bail!(
+            "git archive {sha} failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
     let dest = dest.to_path_buf();
     tokio::task::spawn_blocking(move || {
@@ -245,7 +359,9 @@ pub(crate) async fn export_commit(workspace: &Path, sha: &str, dest: &Path) -> R
             std::fs::remove_dir_all(&dest)?;
         }
         std::fs::create_dir_all(&dest)?;
-        tar::Archive::new(std::io::Cursor::new(out.stdout)).unpack(&dest).context("unpacking git archive")
+        tar::Archive::new(std::io::Cursor::new(out.stdout))
+            .unpack(&dest)
+            .context("unpacking git archive")
     })
     .await?
 }

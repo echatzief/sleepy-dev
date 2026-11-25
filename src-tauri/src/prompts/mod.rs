@@ -52,9 +52,14 @@ pub struct PromptSources {
 
 /// First non-blank source, else the built-in default.
 pub fn resolve_system_prompt(role: Role, sources: PromptSources) -> String {
-    [sources.run_override, sources.repo_file, sources.repo_stored, sources.global_stored]
-        .into_iter()
-        .flatten()
-        .find(|p| !p.trim().is_empty())
-        .unwrap_or_else(|| default_prompt(role).to_owned())
+    [
+        sources.run_override,
+        sources.repo_file,
+        sources.repo_stored,
+        sources.global_stored,
+    ]
+    .into_iter()
+    .flatten()
+    .find(|p| !p.trim().is_empty())
+    .unwrap_or_else(|| default_prompt(role).to_owned())
 }

@@ -25,7 +25,10 @@ pub struct RunNetwork {
 
 impl RunNetwork {
     pub fn for_run(run_id: &str) -> Self {
-        Self { network: network_name(run_id), proxy_url: format!("http://{}:{PROXY_PORT}", proxy_name(run_id)) }
+        Self {
+            network: network_name(run_id),
+            proxy_url: format!("http://{}:{PROXY_PORT}", proxy_name(run_id)),
+        }
     }
 }
 
@@ -53,10 +56,17 @@ pub fn normalize_allowlist(allowlist: &[String]) -> Vec<String> {
             if let Some(i) = h.rfind(':') {
                 h.truncate(i);
             }
-            let h = h.trim_start_matches("*.").trim_start_matches('.').trim_end_matches('.').to_owned();
+            let h = h
+                .trim_start_matches("*.")
+                .trim_start_matches('.')
+                .trim_end_matches('.')
+                .to_owned();
             let valid = !h.is_empty()
                 && h.split('.').all(|label| {
-                    !label.is_empty() && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    !label.is_empty()
+                        && label
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
                 });
             if !valid {
                 tracing::warn!("ignoring invalid allowlist entry {raw:?}");
@@ -71,7 +81,10 @@ pub fn normalize_allowlist(allowlist: &[String]) -> Vec<String> {
 
 /// tinyproxy filter file: one anchored extended regex per host, matching the host and its subdomains.
 pub fn filter_file(hosts: &[String]) -> String {
-    hosts.iter().map(|h| format!("^(.+\\.)?{}$\n", h.replace('.', "\\."))).collect()
+    hosts
+        .iter()
+        .map(|h| format!("^(.+\\.)?{}$\n", h.replace('.', "\\.")))
+        .collect()
 }
 
 pub fn allowlist_hash(hosts: &[String]) -> String {
