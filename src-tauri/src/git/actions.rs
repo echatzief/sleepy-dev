@@ -1,34 +1,15 @@
-//! Host-side git via the `git` CLI. The user's checkout is never modified except for adding/removing
-//! the run's worktree entry.
-//!
-//! Every invocation runs with `GIT_TERMINAL_PROMPT=0` and `LC_ALL=C`. Hooks are disabled for the
-//! commands that would run them (commit, push): worktree contents are agent-written and must not
-//! execute on the host. Tokens are passed as an `http.<origin>.extraHeader` through git's
-//! `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n` environment (the env equivalent of
-//! `-c`, which keeps the secret out of the process list and error messages); they never reach
-//! URLs or `.git/config`.
+//! Repository operations built on the `git` command builder, remote-URL handling and unified-diff
+//! parsing.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result, anyhow, bail};
-use base64::prelude::{BASE64_STANDARD, Engine as _};
-use tokio::process::Command;
 
 use crate::types::{BranchList, DiffHunk, DiffLine, DiffLineKind, FileChange, FileDiff};
 
-/// Commit identity used for stage commits.
-pub const AUTHOR_NAME: &str = "jobless-developer";
-pub const AUTHOR_EMAIL: &str = "jobless-developer@localhost";
-
-/// HTTPS credentials for a remote. Never written to disk or git config; passed per command.
-#[derive(Debug, Clone)]
-pub struct GitAuth {
-    pub username: String,
-    pub token: String,
-}
+use super::connection::{Git, GitAuth};
 
 /// Validate `path` is a git work tree; returns its top-level dir.
 pub async fn repo_root(path: &Path) -> Result<PathBuf> {
@@ -71,44 +52,79 @@ pub async fn branches(repo: &Path) -> Result<BranchList> {
         .run()
         .await
         .context("listing branches")?;
-    let mut branches: Vec<String> = listing.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
+    let mut branches: Vec<String> = listing
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect();
 
     let origin_head = Git::new(repo)
-        .args(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])
+        .args([
+            "symbolic-ref",
+            "--quiet",
+            "--short",
+            "refs/remotes/origin/HEAD",
+        ])
         .run_status()
         .await?;
     let mut default = origin_head
         .success()
-        .then(|| origin_head.stdout.trim().strip_prefix("origin/").map(str::to_string))
+        .then(|| {
+            origin_head
+                .stdout
+                .trim()
+                .strip_prefix("origin/")
+                .map(str::to_string)
+        })
         .flatten()
         .filter(|s| !s.is_empty());
 
     if default.is_none() {
-        let init = Git::new(repo).args(["config", "--get", "init.defaultBranch"]).run_status().await?;
+        let init = Git::new(repo)
+            .args(["config", "--get", "init.defaultBranch"])
+            .run_status()
+            .await?;
         let init = init.stdout.trim();
         if !init.is_empty() && branches.iter().any(|b| b == init) {
             default = Some(init.to_string());
         }
     }
     if default.is_none() {
-        let current = Git::new(repo).args(["symbolic-ref", "--quiet", "--short", "HEAD"]).run_status().await?;
+        let current = Git::new(repo)
+            .args(["symbolic-ref", "--quiet", "--short", "HEAD"])
+            .run_status()
+            .await?;
         if current.success() && !current.stdout.trim().is_empty() {
             default = Some(current.stdout.trim().to_string());
         }
     }
     let default = default
-        .or_else(|| ["main", "master"].into_iter().find(|c| branches.iter().any(|b| b == c)).map(String::from))
+        .or_else(|| {
+            ["main", "master"]
+                .into_iter()
+                .find(|c| branches.iter().any(|b| b == c))
+                .map(String::from)
+        })
         .or_else(|| branches.first().cloned())
         .unwrap_or_else(|| "main".to_string());
 
     if !branches.contains(&default) {
         branches.insert(0, default.clone());
     }
-    Ok(BranchList { default_branch: default, branches })
+    Ok(BranchList {
+        default_branch: default,
+        branches,
+    })
 }
 
 /// `git worktree add -b <branch> <workspace> <base_ref>`; returns base commit sha.
-pub async fn create_worktree(repo: &Path, workspace: &Path, branch: &str, base_ref: &str) -> Result<String> {
+pub async fn create_worktree(
+    repo: &Path,
+    workspace: &Path,
+    branch: &str,
+    base_ref: &str,
+) -> Result<String> {
     let sha = resolve_commit(repo, base_ref).await?;
     ensure_parent(workspace)?;
     Git::new(repo)
@@ -120,21 +136,42 @@ pub async fn create_worktree(repo: &Path, workspace: &Path, branch: &str, base_r
         .arg(&sha)
         .run()
         .await
-        .with_context(|| format!("creating worktree {} on branch {branch}", workspace.display()))?;
+        .with_context(|| {
+            format!(
+                "creating worktree {} on branch {branch}",
+                workspace.display()
+            )
+        })?;
     tracing::info!(repo = %repo.display(), workspace = %workspace.display(), branch, base = %sha, "created worktree");
     Ok(sha)
 }
 
 /// `git worktree remove --force` + prune. The run branch is kept.
 pub async fn remove_worktree(repo: &Path, workspace: &Path) -> Result<()> {
-    let removed = Git::new(repo).arg("worktree").arg("remove").arg("--force").arg(workspace).run().await;
+    let removed = Git::new(repo)
+        .arg("worktree")
+        .arg("remove")
+        .arg("--force")
+        .arg(workspace)
+        .run()
+        .await;
     if let Err(e) = &removed {
         tracing::warn!(workspace = %workspace.display(), "git worktree remove failed: {e:#}");
     }
-    Git::new(repo).args(["worktree", "prune"]).run().await.context("pruning worktrees")?;
+    Git::new(repo)
+        .args(["worktree", "prune"])
+        .run()
+        .await
+        .context("pruning worktrees")?;
     if workspace.exists() {
-        let cause = removed.err().map(|e| format!(": {e:#}")).unwrap_or_default();
-        bail!("worktree directory {} still exists after removal{cause}", workspace.display());
+        let cause = removed
+            .err()
+            .map(|e| format!(": {e:#}"))
+            .unwrap_or_default();
+        bail!(
+            "worktree directory {} still exists after removal{cause}",
+            workspace.display()
+        );
     }
     Ok(())
 }
@@ -147,9 +184,14 @@ pub async fn remove_worktree(repo: &Path, workspace: &Path) -> Result<()> {
 /// anonymously.
 fn transport<'a>(url: &str, auth: Option<&'a GitAuth>) -> (String, Option<&'a GitAuth>) {
     match parse_remote_url(url) {
-        Some(u) if matches!(u.scheme, RemoteScheme::Ssh | RemoteScheme::Git) => (url.to_string(), None),
+        Some(u) if matches!(u.scheme, RemoteScheme::Ssh | RemoteScheme::Git) => {
+            (url.to_string(), None)
+        }
         _ => match auth {
-            Some(_) => (https_remote_url(url).unwrap_or_else(|_| url.to_string()), auth),
+            Some(_) => (
+                https_remote_url(url).unwrap_or_else(|_| url.to_string()),
+                auth,
+            ),
             None => (url.to_string(), None),
         },
     }
@@ -164,19 +206,38 @@ pub fn is_ssh_like(url: &str) -> bool {
 ///
 /// SSH-style URLs clone over SSH (the user's keys); HTTP(S) URLs use `auth`'s token. `origin` is
 /// always left pointing at the plain `url` as given.
-pub async fn clone_remote(url: &str, auth: Option<&GitAuth>, workspace: &Path, branch: &str, base_ref: &str) -> Result<String> {
+pub async fn clone_remote(
+    url: &str,
+    auth: Option<&GitAuth>,
+    workspace: &Path,
+    branch: &str,
+    base_ref: &str,
+) -> Result<String> {
     ensure_parent(workspace)?;
     let (fetch_url, auth) = transport(url, auth);
-    let cwd = workspace.parent().map(Path::to_path_buf).unwrap_or_else(std::env::temp_dir);
+    let cwd = workspace
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(std::env::temp_dir);
     Git::new(&cwd)
         .auth(&fetch_url, auth)
-        .args(["clone", "--no-checkout", "--origin", "origin", "--", &fetch_url])
+        .args([
+            "clone",
+            "--no-checkout",
+            "--origin",
+            "origin",
+            "--",
+            &fetch_url,
+        ])
         .arg(workspace)
         .run()
         .await
         .with_context(|| format!("cloning {url}"))?;
     if fetch_url != url {
-        Git::new(workspace).args(["remote", "set-url", "origin", url]).run().await?;
+        Git::new(workspace)
+            .args(["remote", "set-url", "origin", url])
+            .run()
+            .await?;
     }
     let sha = resolve_commit(workspace, base_ref).await?;
     Git::new(workspace)
@@ -193,23 +254,40 @@ pub async fn remote_branches(url: &str, auth: Option<&GitAuth>) -> Result<Branch
     let (fetch_url, auth) = transport(url, auth);
     let out = Git::new(&std::env::temp_dir())
         .auth(&fetch_url, auth)
-        .args(["ls-remote", "--symref", "--", &fetch_url, "HEAD", "refs/heads/*"])
+        .args([
+            "ls-remote",
+            "--symref",
+            "--",
+            &fetch_url,
+            "HEAD",
+            "refs/heads/*",
+        ])
         .run()
         .await
         .with_context(|| format!("listing branches of {url}"))?;
     let (default, branches) = parse_ls_remote(&out);
     let default = default
-        .or_else(|| ["main", "master"].into_iter().find(|c| branches.iter().any(|b| b == c)).map(String::from))
+        .or_else(|| {
+            ["main", "master"]
+                .into_iter()
+                .find(|c| branches.iter().any(|b| b == c))
+                .map(String::from)
+        })
         .or_else(|| branches.first().cloned())
         .ok_or_else(|| anyhow!("remote {url} has no branches"))?;
-    Ok(BranchList { default_branch: default, branches })
+    Ok(BranchList {
+        default_branch: default,
+        branches,
+    })
 }
 
 fn parse_ls_remote(out: &str) -> (Option<String>, Vec<String>) {
     let mut default = None;
     let mut branches = Vec::new();
     for line in out.lines() {
-        let Some((left, name)) = line.split_once('\t') else { continue };
+        let Some((left, name)) = line.split_once('\t') else {
+            continue;
+        };
         if let Some(target) = left.strip_prefix("ref: ") {
             if name == "HEAD" {
                 default = target.strip_prefix("refs/heads/").map(String::from);
@@ -232,13 +310,25 @@ pub async fn common_dir(workspace: &Path) -> Result<PathBuf> {
 }
 
 pub async fn head_sha(workspace: &Path) -> Result<String> {
-    Ok(Git::new(workspace).args(["rev-parse", "--verify", "HEAD"]).run().await?.trim().to_string())
+    Ok(Git::new(workspace)
+        .args(["rev-parse", "--verify", "HEAD"])
+        .run()
+        .await?
+        .trim()
+        .to_string())
 }
 
 /// Stage everything and commit as jobless-developer. Returns the new sha, or `None` if clean.
 pub async fn commit_all(workspace: &Path, message: &str) -> Result<Option<String>> {
-    Git::new(workspace).args(["add", "-A"]).run().await.context("staging changes")?;
-    let staged = Git::new(workspace).args(["diff", "--cached", "--quiet", "--no-ext-diff"]).run_status().await?;
+    Git::new(workspace)
+        .args(["add", "-A"])
+        .run()
+        .await
+        .context("staging changes")?;
+    let staged = Git::new(workspace)
+        .args(["diff", "--cached", "--quiet", "--no-ext-diff"])
+        .run_status()
+        .await?;
     match staged.code {
         Some(0) => return Ok(None),
         Some(1) => {}
@@ -247,7 +337,16 @@ pub async fn commit_all(workspace: &Path, message: &str) -> Result<Option<String
     Git::new(workspace)
         .identity()
         .no_hooks()
-        .args(["-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "--allow-empty-message", "-F", "-"])
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--no-verify",
+            "--allow-empty-message",
+            "-F",
+            "-",
+        ])
         .stdin(message)
         .run()
         .await
@@ -257,8 +356,16 @@ pub async fn commit_all(workspace: &Path, message: &str) -> Result<Option<String
 
 /// `reset --hard <sha>` + `clean -fd` (used by stage retry).
 pub async fn reset_hard(workspace: &Path, sha: &str) -> Result<()> {
-    Git::new(workspace).args(["reset", "-q", "--hard", sha]).run().await.with_context(|| format!("resetting to {sha}"))?;
-    Git::new(workspace).args(["clean", "-q", "-fd"]).run().await.context("cleaning untracked files")?;
+    Git::new(workspace)
+        .args(["reset", "-q", "--hard", sha])
+        .run()
+        .await
+        .with_context(|| format!("resetting to {sha}"))?;
+    Git::new(workspace)
+        .args(["clean", "-q", "-fd"])
+        .run()
+        .await
+        .context("cleaning untracked files")?;
     Ok(())
 }
 
@@ -329,6 +436,61 @@ pub async fn push(workspace: &Path, remote_url: &str, branch: &str, auth: &GitAu
     Ok(())
 }
 
+async fn resolve_commit(repo: &Path, rev: &str) -> Result<String> {
+    for candidate in [rev.to_string(), format!("refs/remotes/origin/{rev}")] {
+        let out = Git::new(repo)
+            .args([
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                "--end-of-options",
+                &format!("{candidate}^{{commit}}"),
+            ])
+            .run_status()
+            .await?;
+        if out.success() {
+            return Ok(out.stdout.trim().to_string());
+        }
+    }
+    bail!("cannot resolve `{rev}` to a commit in {}", repo.display())
+}
+
+fn ensure_parent(workspace: &Path) -> Result<()> {
+    if let Some(parent) = workspace.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("creating {}", parent.display()))?;
+    }
+    Ok(())
+}
+
+struct TempIndex(PathBuf);
+
+impl TempIndex {
+    fn new() -> Result<Self> {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let name: OsString = format!(
+            "jobless-developer-index-{}-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        )
+        .into();
+        Ok(Self(std::env::temp_dir().join(name)))
+    }
+}
+
+impl Drop for TempIndex {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+        let mut lock = self.0.clone().into_os_string();
+        lock.push(".lock");
+        let _ = std::fs::remove_file(lock);
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Remote URLs
 
@@ -388,8 +550,16 @@ pub fn parse_remote_url(url: &str) -> Option<RemoteUrl> {
         return None;
     }
     let path = path.trim_matches('/');
-    let path = path.strip_suffix(".git").unwrap_or(path).trim_end_matches('/');
-    Some(RemoteUrl { scheme, host: host.to_ascii_lowercase(), port, path: path.to_string() })
+    let path = path
+        .strip_suffix(".git")
+        .unwrap_or(path)
+        .trim_end_matches('/');
+    Some(RemoteUrl {
+        scheme,
+        host: host.to_ascii_lowercase(),
+        port,
+        path: path.to_string(),
+    })
 }
 
 fn split_host_port(s: &str, allow_port: bool) -> Option<(&str, Option<u16>)> {
@@ -402,7 +572,14 @@ fn split_host_port(s: &str, allow_port: bool) -> Option<(&str, Option<u16>)> {
         return Some((host, port));
     }
     match s.rsplit_once(':') {
-        Some((host, p)) if allow_port => Some((host, if p.is_empty() { None } else { Some(p.parse().ok()?) })),
+        Some((host, p)) if allow_port => Some((
+            host,
+            if p.is_empty() {
+                None
+            } else {
+                Some(p.parse().ok()?)
+            },
+        )),
         _ => Some((s, None)),
     }
 }
@@ -415,217 +592,30 @@ pub fn https_remote_url(url: &str) -> Result<String> {
     if parsed.path.is_empty() {
         bail!("remote URL {url} has no repository path");
     }
-    let host = if parsed.host.contains(':') { format!("[{}]", parsed.host) } else { parsed.host.clone() };
+    let host = if parsed.host.contains(':') {
+        format!("[{}]", parsed.host)
+    } else {
+        parsed.host.clone()
+    };
     Ok(match parsed.scheme {
         RemoteScheme::Http | RemoteScheme::Https => {
-            let scheme = if parsed.scheme == RemoteScheme::Http { "http" } else { "https" };
+            let scheme = if parsed.scheme == RemoteScheme::Http {
+                "http"
+            } else {
+                "https"
+            };
             let port = parsed.port.map(|p| format!(":{p}")).unwrap_or_default();
             format!("{scheme}://{host}{port}/{}.git", parsed.path)
         }
         RemoteScheme::Ssh | RemoteScheme::Git => {
-            let host = if host == "ssh.github.com" { "github.com".to_string() } else { host };
+            let host = if host == "ssh.github.com" {
+                "github.com".to_string()
+            } else {
+                host
+            };
             format!("https://{host}/{}.git", parsed.path)
         }
     })
-}
-
-// ---------------------------------------------------------------------------------------------
-// Command runner
-
-struct Git {
-    cmd: Command,
-    display: Vec<String>,
-    stdin: Option<Vec<u8>>,
-    config: Vec<(String, String)>,
-}
-
-struct Output {
-    code: Option<i32>,
-    stdout: String,
-    stderr: String,
-    display: String,
-    /// Token auth was configured for this command.
-    authed: bool,
-}
-
-impl Output {
-    fn success(&self) -> bool {
-        self.code == Some(0)
-    }
-
-    fn error(&self) -> anyhow::Error {
-        let msg = self.stderr.trim();
-        let msg = if msg.is_empty() { self.stdout.trim() } else { msg };
-        let auth_failed = ["Authentication failed", "could not read Username", "askpass", "returned error: 401", "returned error: 403"]
-            .iter()
-            .any(|p| msg.contains(p));
-        let hint = match (auth_failed, self.authed) {
-            (true, true) => " (the host rejected the access token)",
-            (true, false) => " (authentication required: add a host account with a token for this host)",
-            _ => "",
-        };
-        match self.code {
-            Some(code) => anyhow!("`{}` exited with {code}: {msg}{hint}", self.display),
-            None => anyhow!("`{}` was terminated by a signal: {msg}", self.display),
-        }
-    }
-}
-
-impl Git {
-    fn new(dir: &Path) -> Self {
-        let mut cmd = Command::new("git");
-        cmd.current_dir(dir)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("LC_ALL", "C")
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
-            .env_remove("GIT_CONFIG_COUNT")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        Self { cmd, display: vec!["git".into()], stdin: None, config: Vec::new() }
-    }
-
-    fn arg(mut self, arg: impl AsRef<std::ffi::OsStr>) -> Self {
-        self.display.push(arg.as_ref().to_string_lossy().into_owned());
-        self.cmd.arg(arg);
-        self
-    }
-
-    fn args<I, S>(mut self, args: I) -> Self
-    where
-        I: IntoIterator<Item = S>,
-        S: AsRef<std::ffi::OsStr>,
-    {
-        for a in args {
-            self = self.arg(a);
-        }
-        self
-    }
-
-    fn env(mut self, key: &str, value: impl AsRef<std::ffi::OsStr>) -> Self {
-        self.cmd.env(key, value);
-        self
-    }
-
-    fn stdin(mut self, input: &str) -> Self {
-        self.stdin = Some(input.as_bytes().to_vec());
-        self.cmd.stdin(Stdio::piped());
-        self
-    }
-
-    fn identity(mut self) -> Self {
-        for (k, v) in [
-            ("GIT_AUTHOR_NAME", AUTHOR_NAME),
-            ("GIT_AUTHOR_EMAIL", AUTHOR_EMAIL),
-            ("GIT_COMMITTER_NAME", AUTHOR_NAME),
-            ("GIT_COMMITTER_EMAIL", AUTHOR_EMAIL),
-        ] {
-            self.cmd.env(k, v);
-        }
-        self.args(["-c", &format!("user.name={AUTHOR_NAME}"), "-c", &format!("user.email={AUTHOR_EMAIL}")])
-    }
-
-    fn no_hooks(self) -> Self {
-        self.args(["-c", "core.hooksPath=/dev/null"])
-    }
-
-    /// Token auth for HTTPS requests to `url`'s origin; also disables credential helpers so a
-    /// rejected token fails instead of falling back to stored credentials.
-    fn auth(mut self, url: &str, auth: Option<&GitAuth>) -> Self {
-        let Some(auth) = auth else { return self };
-        let Some(parsed) = parse_remote_url(url).filter(|u| matches!(u.scheme, RemoteScheme::Http | RemoteScheme::Https)) else {
-            return self;
-        };
-        let scheme = if parsed.scheme == RemoteScheme::Http { "http" } else { "https" };
-        let host = if parsed.host.contains(':') { format!("[{}]", parsed.host) } else { parsed.host };
-        let port = parsed.port.map(|p| format!(":{p}")).unwrap_or_default();
-        let basic = BASE64_STANDARD.encode(format!("{}:{}", auth.username, auth.token));
-        self.config.push(("credential.helper".into(), String::new()));
-        self.config.push((format!("http.{scheme}://{host}{port}/.extraHeader"), format!("Authorization: Basic {basic}")));
-        self
-    }
-
-    async fn run_status(mut self) -> Result<Output> {
-        if !self.config.is_empty() {
-            self.cmd.env("GIT_CONFIG_COUNT", self.config.len().to_string());
-            for (i, (k, v)) in self.config.iter().enumerate() {
-                self.cmd.env(format!("GIT_CONFIG_KEY_{i}"), k);
-                self.cmd.env(format!("GIT_CONFIG_VALUE_{i}"), v);
-            }
-        }
-        let cmdline = self.display.join(" ");
-        let authed = !self.config.is_empty();
-        tracing::debug!(cmd = %cmdline, "running git");
-        let mut child = self.cmd.spawn().with_context(|| format!("spawning `{cmdline}` (is git installed?)"))?;
-        if let Some(input) = self.stdin.take() {
-            use tokio::io::AsyncWriteExt;
-            let mut stdin = child.stdin.take().expect("stdin piped");
-            stdin.write_all(&input).await.with_context(|| format!("writing stdin of `{cmdline}`"))?;
-            drop(stdin);
-        }
-        let out = child.wait_with_output().await.with_context(|| format!("running `{cmdline}`"))?;
-        Ok(Output {
-            code: out.status.code(),
-            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
-            display: cmdline,
-            authed,
-        })
-    }
-
-    /// Run; non-zero exit is an error carrying stderr. Returns stdout.
-    async fn run(self) -> Result<String> {
-        let out = self.run_status().await?;
-        if out.success() { Ok(out.stdout) } else { Err(out.error()) }
-    }
-}
-
-async fn resolve_commit(repo: &Path, rev: &str) -> Result<String> {
-    for candidate in [rev.to_string(), format!("refs/remotes/origin/{rev}")] {
-        let out = Git::new(repo)
-            .args(["rev-parse", "--verify", "--quiet", "--end-of-options", &format!("{candidate}^{{commit}}")])
-            .run_status()
-            .await?;
-        if out.success() {
-            return Ok(out.stdout.trim().to_string());
-        }
-    }
-    bail!("cannot resolve `{rev}` to a commit in {}", repo.display())
-}
-
-fn ensure_parent(workspace: &Path) -> Result<()> {
-    if let Some(parent) = workspace.parent() {
-        std::fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
-    }
-    Ok(())
-}
-
-struct TempIndex(PathBuf);
-
-impl TempIndex {
-    fn new() -> Result<Self> {
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let name: OsString = format!(
-            "jobless-developer-index-{}-{}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
-        )
-        .into();
-        Ok(Self(std::env::temp_dir().join(name)))
-    }
-}
-
-impl Drop for TempIndex {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-        let mut lock = self.0.clone().into_os_string();
-        lock.push(".lock");
-        let _ = std::fs::remove_file(lock);
-    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -658,7 +648,15 @@ pub fn parse_unified_diff(text: &str) -> Vec<FileDiff> {
                     // Malformed/truncated hunk: fall through to header parsing.
                     old_rem = 0;
                     new_rem = 0;
-                    if !handle_header(line, &mut cur, &mut files, &mut old_rem, &mut new_rem, &mut old_no, &mut new_no) {
+                    if !handle_header(
+                        line,
+                        &mut cur,
+                        &mut files,
+                        &mut old_rem,
+                        &mut new_rem,
+                        &mut old_no,
+                        &mut new_no,
+                    ) {
                         tracing::debug!(line, "unparsed diff line");
                     }
                     continue;
@@ -683,10 +681,23 @@ pub fn parse_unified_diff(text: &str) -> Vec<FileDiff> {
                     (Some(old_no - 1), Some(new_no - 1))
                 }
             };
-            hunk.lines.push(DiffLine { kind, old_no: o, new_no: n, text: body.to_string() });
+            hunk.lines.push(DiffLine {
+                kind,
+                old_no: o,
+                new_no: n,
+                text: body.to_string(),
+            });
             continue;
         }
-        handle_header(line, &mut cur, &mut files, &mut old_rem, &mut new_rem, &mut old_no, &mut new_no);
+        handle_header(
+            line,
+            &mut cur,
+            &mut files,
+            &mut old_rem,
+            &mut new_rem,
+            &mut old_no,
+            &mut new_no,
+        );
     }
     if let Some(file) = cur.take() {
         files.push(file.finish());
@@ -709,17 +720,28 @@ fn handle_header(
             files.push(file.finish());
         }
         let (old, new) = parse_git_header_paths(rest);
-        *cur = Some(FileBuilder { header_old: old, header_new: new, ..FileBuilder::default() });
+        *cur = Some(FileBuilder {
+            header_old: old,
+            header_new: new,
+            ..FileBuilder::default()
+        });
         return true;
     }
-    let Some(file) = cur.as_mut() else { return false };
+    let Some(file) = cur.as_mut() else {
+        return false;
+    };
     if line.starts_with("@@ ") {
-        let Some((os, oc, ns, nc)) = parse_hunk_header(line) else { return false };
+        let Some((os, oc, ns, nc)) = parse_hunk_header(line) else {
+            return false;
+        };
         *old_rem = oc;
         *new_rem = nc;
         *old_no = os;
         *new_no = ns;
-        file.hunks.push(DiffHunk { header: line.to_string(), lines: Vec::new() });
+        file.hunks.push(DiffHunk {
+            header: line.to_string(),
+            lines: Vec::new(),
+        });
         return true;
     }
     if line.starts_with("new file mode ") {
@@ -788,10 +810,17 @@ impl FileBuilder {
         .unwrap_or_default();
         let old_path = match change {
             FileChange::Renamed => old_path,
-            FileChange::Added => old_path.filter(|o| *o != path && self.header_old.as_ref() != self.header_new.as_ref()),
+            FileChange::Added => old_path
+                .filter(|o| *o != path && self.header_old.as_ref() != self.header_new.as_ref()),
             _ => None,
         };
-        FileDiff { path, old_path, change, binary: self.binary, hunks: self.hunks }
+        FileDiff {
+            path,
+            old_path,
+            change,
+            binary: self.binary,
+            hunks: self.hunks,
+        }
     }
 }
 
@@ -808,19 +837,32 @@ fn strip_side(raw: &str, prefix: &str) -> Option<String> {
 
 /// Paths from `diff --git a/<old> b/<new>`. Ambiguous for unquoted paths containing ` b/`; we
 /// assume old == new in that case (renames carry explicit `rename from/to` lines).
+#[allow(clippy::manual_is_multiple_of)]
 fn parse_git_header_paths(rest: &str) -> (Option<String>, Option<String>) {
     if rest.starts_with('"') {
-        let Some((old, after)) = take_quoted(rest) else { return (None, None) };
+        let Some((old, after)) = take_quoted(rest) else {
+            return (None, None);
+        };
         let after = after.trim_start();
-        let new = if after.starts_with('"') { take_quoted(after).map(|(n, _)| n) } else { Some(after.to_string()) };
-        return (old.strip_prefix("a/").map(String::from), new.and_then(|n| n.strip_prefix("b/").map(String::from)));
+        let new = if after.starts_with('"') {
+            take_quoted(after).map(|(n, _)| n)
+        } else {
+            Some(after.to_string())
+        };
+        return (
+            old.strip_prefix("a/").map(String::from),
+            new.and_then(|n| n.strip_prefix("b/").map(String::from)),
+        );
     }
     if rest.ends_with('"')
         && let Some(idx) = rest.find(" \"")
     {
         let old = &rest[..idx];
         let new = take_quoted(&rest[idx + 1..]).map(|(n, _)| n);
-        return (old.strip_prefix("a/").map(String::from), new.and_then(|n| n.strip_prefix("b/").map(String::from)));
+        return (
+            old.strip_prefix("a/").map(String::from),
+            new.and_then(|n| n.strip_prefix("b/").map(String::from)),
+        );
     }
     // Symmetric `a/P b/P`.
     if rest.len() >= 5 && (rest.len() - 5) % 2 == 0 {
@@ -836,7 +878,10 @@ fn parse_git_header_paths(rest: &str) -> (Option<String>, Option<String>) {
         }
     }
     match rest.find(" b/") {
-        Some(idx) => (rest[..idx].strip_prefix("a/").map(String::from), Some(rest[idx + 3..].to_string())),
+        Some(idx) => (
+            rest[..idx].strip_prefix("a/").map(String::from),
+            Some(rest[idx + 3..].to_string()),
+        ),
         None => (None, None),
     }
 }
@@ -858,6 +903,7 @@ fn parse_hunk_header(line: &str) -> Option<(u32, u32, u32, u32)> {
 }
 
 /// Unquote a git C-style quoted path (`"a/t\303\251st\tx"`); unquoted input is returned as is.
+#[allow(clippy::collapsible_if)]
 fn unquote(s: &str) -> String {
     if s.len() >= 2 && s.starts_with('"') && s.ends_with('"') {
         if let Some((v, rest)) = take_quoted(s)

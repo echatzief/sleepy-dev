@@ -1,4 +1,4 @@
-// Typed wrappers for every Tauri command in src-tauri/src/commands.rs, plus event listeners.
+// Typed wrappers for every Tauri command in src-tauri/src/commands/, plus event listeners.
 // Rejected commands show an error toast and rethrow so callers can stop their flow.
 
 import { invoke } from "@tauri-apps/api/core";

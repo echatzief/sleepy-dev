@@ -22,7 +22,8 @@ pub fn get_host_token(account_id: i64) -> Result<String> {
         Err(keyring::Error::NoEntry) => {
             anyhow::bail!("no token stored in Keychain for host account {account_id}")
         }
-        Err(e) => Err(e).with_context(|| format!("reading token for host account {account_id} from Keychain")),
+        Err(e) => Err(e)
+            .with_context(|| format!("reading token for host account {account_id} from Keychain")),
     }
 }
 
@@ -30,6 +31,7 @@ pub fn get_host_token(account_id: i64) -> Result<String> {
 pub fn delete_host_token(account_id: i64) -> Result<()> {
     match entry(account_id)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(e).with_context(|| format!("deleting token for host account {account_id} from Keychain")),
+        Err(e) => Err(e)
+            .with_context(|| format!("deleting token for host account {account_id} from Keychain")),
     }
 }

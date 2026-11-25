@@ -3,8 +3,8 @@
 //! Base resolution order (in the workspace):
 //! 1. `.devcontainer/devcontainer.json` (or `.devcontainer.json`): `image`, or `build.dockerfile`
 //!    + `build.context` + `build.args` (+ `build.target`; legacy top-level `dockerFile`/`context`).
-//!    Paths are relative to the devcontainer.json's folder and must stay inside the workspace.
-//!    Devcontainer features and compose setups are ignored (logged).
+//!      Paths are relative to the devcontainer.json's folder and must stay inside the workspace.
+//!      Devcontainer features and compose setups are ignored (logged).
 //! 2. `Dockerfile` at the repo root.
 //! 3. Fallback `jobless-developer/base:<hash>`: a full build image (Debian trixie; Rust with clippy and
 //!    rustfmt, Node with pnpm/yarn, Python with uv, Go, Java with Maven, and common native -dev
@@ -71,32 +71,53 @@ pub enum BaseSource {
 
 /// Resolve the base image source for a workspace (see module docs).
 pub fn resolve_base(workspace: &Path, log: Log<'_>) -> Result<BaseSource> {
-    let root = workspace.canonicalize().with_context(|| format!("workspace {}", workspace.display()))?;
+    let root = workspace
+        .canonicalize()
+        .with_context(|| format!("workspace {}", workspace.display()))?;
     for candidate in [".devcontainer/devcontainer.json", ".devcontainer.json"] {
         let path = root.join(candidate);
         if !path.is_file() {
             continue;
         }
-        let text = std::fs::read_to_string(&path).with_context(|| format!("reading {candidate}"))?;
+        let text =
+            std::fs::read_to_string(&path).with_context(|| format!("reading {candidate}"))?;
         let json: Value = json5::from_str(&text).with_context(|| format!("parsing {candidate}"))?;
         if let Some(source) = devcontainer_source(&root, &path, &text, &json, log)? {
             return Ok(source);
         }
-        log(format!("{candidate} has no usable image/build; falling back"));
+        log(format!(
+            "{candidate} has no usable image/build; falling back"
+        ));
         break;
     }
     let dockerfile = root.join("Dockerfile");
     if dockerfile.is_file() {
         log("using repo Dockerfile".into());
         let config = std::fs::read(&dockerfile).context("reading Dockerfile")?;
-        return Ok(BaseSource::Dockerfile { context_dir: root, dockerfile, args: HashMap::new(), target: None, config });
+        return Ok(BaseSource::Dockerfile {
+            context_dir: root,
+            dockerfile,
+            args: HashMap::new(),
+            target: None,
+            config,
+        });
     }
     log("no devcontainer or Dockerfile; using the default base image".into());
     Ok(BaseSource::Fallback)
 }
 
-fn devcontainer_source(root: &Path, path: &Path, text: &str, json: &Value, log: Log<'_>) -> Result<Option<BaseSource>> {
-    if json.get("features").and_then(Value::as_object).is_some_and(|f| !f.is_empty()) {
+fn devcontainer_source(
+    root: &Path,
+    path: &Path,
+    text: &str,
+    json: &Value,
+    log: Log<'_>,
+) -> Result<Option<BaseSource>> {
+    if json
+        .get("features")
+        .and_then(Value::as_object)
+        .is_some_and(|f| !f.is_empty())
+    {
         log("devcontainer features are not supported and will be ignored".into());
     }
     if json.get("dockerComposeFile").is_some() {
@@ -114,36 +135,63 @@ fn devcontainer_source(root: &Path, path: &Path, text: &str, json: &Value, log: 
             .and_then(Value::as_str)
             .map(str::to_owned)
     };
-    let Some(dockerfile_rel) = str_at("dockerfile", "dockerFile") else { return Ok(None) };
+    let Some(dockerfile_rel) = str_at("dockerfile", "dockerFile") else {
+        return Ok(None);
+    };
     let base_dir = path.parent().context("devcontainer.json has no parent")?;
     let context_rel = str_at("context", "context").unwrap_or_else(|| ".".into());
-    let dockerfile = contained(root, &base_dir.join(&dockerfile_rel)).context("devcontainer build.dockerfile")?;
-    let context_dir = contained(root, &base_dir.join(&context_rel)).context("devcontainer build.context")?;
+    let dockerfile = contained(root, &base_dir.join(&dockerfile_rel))
+        .context("devcontainer build.dockerfile")?;
+    let context_dir =
+        contained(root, &base_dir.join(&context_rel)).context("devcontainer build.context")?;
     if !dockerfile.is_file() {
         bail!("devcontainer dockerfile {} not found", dockerfile.display());
     }
     if !context_dir.is_dir() {
-        bail!("devcontainer build context {} not found", context_dir.display());
+        bail!(
+            "devcontainer build context {} not found",
+            context_dir.display()
+        );
     }
     let args: HashMap<String, String> = build
         .and_then(|b| b.get("args"))
         .and_then(Value::as_object)
         .map(|m| {
             m.iter()
-                .map(|(k, v)| (k.clone(), v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string())))
+                .map(|(k, v)| {
+                    (
+                        k.clone(),
+                        v.as_str()
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| v.to_string()),
+                    )
+                })
                 .collect()
         })
         .unwrap_or_default();
-    let target = build.and_then(|b| b.get("target")).and_then(Value::as_str).map(str::to_owned);
+    let target = build
+        .and_then(|b| b.get("target"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let mut config = text.as_bytes().to_vec();
     config.extend(std::fs::read(&dockerfile).context("reading devcontainer Dockerfile")?);
-    log(format!("using devcontainer Dockerfile {dockerfile_rel} (context {context_rel})"));
-    Ok(Some(BaseSource::Dockerfile { context_dir, dockerfile, args, target, config }))
+    log(format!(
+        "using devcontainer Dockerfile {dockerfile_rel} (context {context_rel})"
+    ));
+    Ok(Some(BaseSource::Dockerfile {
+        context_dir,
+        dockerfile,
+        args,
+        target,
+        config,
+    }))
 }
 
 /// Canonicalize `path` and require it to be inside `root`.
 fn contained(root: &Path, path: &Path) -> Result<PathBuf> {
-    let canon = path.canonicalize().with_context(|| format!("{} does not exist", path.display()))?;
+    let canon = path
+        .canonicalize()
+        .with_context(|| format!("{} does not exist", path.display()))?;
     if !canon.starts_with(root) {
         bail!("{} is outside the workspace", path.display());
     }
@@ -163,7 +211,9 @@ pub fn short_hash(parts: &[&[u8]]) -> String {
 pub async fn image_id(docker: &Docker, reference: &str) -> Result<Option<String>> {
     match docker.inspect_image(reference).await {
         Ok(info) => Ok(Some(info.id.unwrap_or_default())),
-        Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => Ok(None),
+        Err(bollard::errors::Error::DockerResponseServerError {
+            status_code: 404, ..
+        }) => Ok(None),
         Err(e) => Err(e).with_context(|| format!("inspecting image {reference}")),
     }
 }
@@ -173,8 +223,10 @@ pub async fn ensure_agent_image(docker: &Docker, spec: &ImageSpec, log: Log<'_>)
     let source = {
         let workspace = spec.workspace.clone();
         let (tx, rx) = std::sync::mpsc::channel::<String>();
-        let source =
-            tokio::task::spawn_blocking(move || resolve_base(&workspace, &move |m| drop(tx.send(m)))).await??;
+        let source = tokio::task::spawn_blocking(move || {
+            resolve_base(&workspace, &move |m| drop(tx.send(m)))
+        })
+        .await??;
         rx.try_iter().for_each(log);
         source
     };
@@ -197,7 +249,10 @@ pub async fn ensure_proxy_image(docker: &Docker, log: Log<'_>) -> Result<String>
     if image_id(docker, &tag).await?.is_some() {
         return Ok(tag);
     }
-    let tar = assets_tar(&[("Dockerfile", PROXY_DOCKERFILE.as_bytes()), ("tinyproxy.conf", TINYPROXY_CONF.as_bytes())])?;
+    let tar = assets_tar(&[
+        ("Dockerfile", PROXY_DOCKERFILE.as_bytes()),
+        ("tinyproxy.conf", TINYPROXY_CONF.as_bytes()),
+    ])?;
     build(docker, tar, "Dockerfile", &tag, &HashMap::new(), None, log).await?;
     Ok(tag)
 }
@@ -212,7 +267,10 @@ async fn ensure_base_image(docker: &Docker, source: &BaseSource, log: Log<'_>) -
             Ok(reference.clone())
         }
         BaseSource::Fallback => {
-            let tag = format!("{IMAGE_REPO_PREFIX}base:{}", short_hash(&[BASE_DOCKERFILE.as_bytes()]));
+            let tag = format!(
+                "{IMAGE_REPO_PREFIX}base:{}",
+                short_hash(&[BASE_DOCKERFILE.as_bytes()])
+            );
             if image_id(docker, &tag).await?.is_none() {
                 log(format!("building default base image {tag}"));
                 let tar = assets_tar(&[("Dockerfile", BASE_DOCKERFILE.as_bytes())])?;
@@ -220,7 +278,13 @@ async fn ensure_base_image(docker: &Docker, source: &BaseSource, log: Log<'_>) -
             }
             Ok(tag)
         }
-        BaseSource::Dockerfile { context_dir, dockerfile, args, target, config } => {
+        BaseSource::Dockerfile {
+            context_dir,
+            dockerfile,
+            args,
+            target,
+            config,
+        } => {
             let mut sorted_args: Vec<_> = args.iter().map(|(k, v)| format!("{k}={v}")).collect();
             sorted_args.sort();
             let args_blob = sorted_args.join("\n");
@@ -235,15 +299,34 @@ async fn ensure_base_image(docker: &Docker, source: &BaseSource, log: Log<'_>) -
             log(format!("building repo base image {tag}"));
             let (dir, df) = (context_dir.clone(), dockerfile.clone());
             let tar = tokio::task::spawn_blocking(move || context_tar(&dir, &df)).await??;
-            log(format!("build context: {:.1} MiB", tar.len() as f64 / 1048576.0));
-            build(docker, tar, INJECTED_DOCKERFILE, &tag, args, target.as_deref(), log).await?;
+            log(format!(
+                "build context: {:.1} MiB",
+                tar.len() as f64 / 1048576.0
+            ));
+            build(
+                docker,
+                tar,
+                INJECTED_DOCKERFILE,
+                &tag,
+                args,
+                target.as_deref(),
+                log,
+            )
+            .await?;
             Ok(tag)
         }
     }
 }
 
-async fn ensure_pi_layer(docker: &Docker, base: &str, pi_version: &str, log: Log<'_>) -> Result<String> {
-    let base_id = image_id(docker, base).await?.with_context(|| format!("base image {base} missing"))?;
+async fn ensure_pi_layer(
+    docker: &Docker,
+    base: &str,
+    pi_version: &str,
+    log: Log<'_>,
+) -> Result<String> {
+    let base_id = image_id(docker, base)
+        .await?
+        .with_context(|| format!("base image {base} missing"))?;
     let tag = format!(
         "{IMAGE_REPO_PREFIX}agent:{}",
         short_hash(&[
@@ -256,9 +339,17 @@ async fn ensure_pi_layer(docker: &Docker, base: &str, pi_version: &str, log: Log
     if image_id(docker, &tag).await?.is_some() {
         return Ok(tag);
     }
-    log(format!("building pi layer {tag} (pi {pi_version}) on {base}"));
-    let tar = assets_tar(&[("Dockerfile", PI_LAYER_DOCKERFILE.as_bytes()), ("install-pi.sh", INSTALL_PI_SH.as_bytes())])?;
-    let args = HashMap::from([("BASE_IMAGE".to_owned(), base.to_owned()), ("PI_VERSION".to_owned(), pi_version.to_owned())]);
+    log(format!(
+        "building pi layer {tag} (pi {pi_version}) on {base}"
+    ));
+    let tar = assets_tar(&[
+        ("Dockerfile", PI_LAYER_DOCKERFILE.as_bytes()),
+        ("install-pi.sh", INSTALL_PI_SH.as_bytes()),
+    ])?;
+    let args = HashMap::from([
+        ("BASE_IMAGE".to_owned(), base.to_owned()),
+        ("PI_VERSION".to_owned(), pi_version.to_owned()),
+    ]);
     build(docker, tar, "Dockerfile", &tag, &args, None, log).await?;
     Ok(tag)
 }
@@ -308,12 +399,17 @@ async fn build(
 async fn pull(docker: &Docker, reference: &str, log: Log<'_>) -> Result<()> {
     let reference = with_default_tag(reference);
     log(format!("pulling {reference}"));
-    let opts = CreateImageOptionsBuilder::default().from_image(&reference).build();
+    let opts = CreateImageOptionsBuilder::default()
+        .from_image(&reference)
+        .build();
     let mut stream = docker.create_image(Some(opts), None, None);
     while let Some(item) = stream.next().await {
         let info = item.with_context(|| format!("pulling {reference}"))?;
         if let Some(err) = info.error_detail {
-            bail!("pulling {reference} failed: {}", err.message.unwrap_or_default());
+            bail!(
+                "pulling {reference} failed: {}",
+                err.message.unwrap_or_default()
+            );
         }
         match info.status.as_deref() {
             None | Some("Downloading" | "Extracting" | "Waiting" | "Verifying Checksum") => {}
@@ -329,7 +425,11 @@ async fn pull(docker: &Docker, reference: &str, log: Log<'_>) -> Result<()> {
 /// `name` → `name:latest` unless it has a tag or digest (avoids pulling every tag).
 fn with_default_tag(reference: &str) -> String {
     let last = reference.rsplit('/').next().unwrap_or(reference);
-    if reference.contains('@') || last.contains(':') { reference.to_owned() } else { format!("{reference}:latest") }
+    if reference.contains('@') || last.contains(':') {
+        reference.to_owned()
+    } else {
+        format!("{reference}:latest")
+    }
 }
 
 /// Tar of in-memory files (asset build contexts).
@@ -354,7 +454,8 @@ fn context_tar(dir: &Path, dockerfile: &Path) -> Result<Vec<u8>> {
     builder.mode(tar::HeaderMode::Deterministic);
     builder.follow_symlinks(false);
     add_dir(&mut builder, dir, Path::new(""), &ignore)?;
-    let df = std::fs::read(dockerfile).with_context(|| format!("reading {}", dockerfile.display()))?;
+    let df =
+        std::fs::read(dockerfile).with_context(|| format!("reading {}", dockerfile.display()))?;
     let mut header = tar::Header::new_gnu();
     header.set_size(df.len() as u64);
     header.set_mode(0o644);
@@ -363,7 +464,12 @@ fn context_tar(dir: &Path, dockerfile: &Path) -> Result<Vec<u8>> {
     Ok(builder.into_inner()?)
 }
 
-fn add_dir(builder: &mut tar::Builder<Vec<u8>>, root: &Path, rel: &Path, ignore: &DockerIgnore) -> Result<()> {
+fn add_dir(
+    builder: &mut tar::Builder<Vec<u8>>,
+    root: &Path,
+    rel: &Path,
+    ignore: &DockerIgnore,
+) -> Result<()> {
     let dir = root.join(rel);
     let mut entries: Vec<_> = std::fs::read_dir(&dir)
         .with_context(|| format!("reading {}", dir.display()))?
@@ -458,7 +564,9 @@ fn glob_match(pattern: &str, path: &str) -> bool {
                 }
                 (0..=s.len()).any(|i| rec(rest, &s[i..]))
             }
-            Some(b'*') => (0..=s.len()).take_while(|&i| i == 0 || s[i - 1] != b'/').any(|i| rec(&p[1..], &s[i..])),
+            Some(b'*') => (0..=s.len())
+                .take_while(|&i| i == 0 || s[i - 1] != b'/')
+                .any(|i| rec(&p[1..], &s[i..])),
             Some(b'?') => !s.is_empty() && s[0] != b'/' && rec(&p[1..], &s[1..]),
             Some(c) => s.first() == Some(c) && rec(&p[1..], &s[1..]),
         }

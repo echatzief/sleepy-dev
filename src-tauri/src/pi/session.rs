@@ -27,7 +27,8 @@ const STDERR_TAIL: usize = 20;
 /// How long to wait for pi to settle after `abort`.
 const ABORT_SETTLE_TIMEOUT: Duration = Duration::from_secs(30);
 
-pub type AttachOutput = Pin<Box<dyn Stream<Item = Result<LogOutput, bollard::errors::Error>> + Send>>;
+pub type AttachOutput =
+    Pin<Box<dyn Stream<Item = Result<LogOutput, bollard::errors::Error>> + Send>>;
 pub type AttachInput = Pin<Box<dyn AsyncWrite + Send>>;
 
 /// One item produced by the reader task.
@@ -64,7 +65,11 @@ pub enum Settled {
 
 impl PiSession {
     /// Wrap an attached container's stdio. `exit` optionally resolves to the container exit code.
-    pub fn new(input: AttachInput, output: AttachOutput, exit: Option<oneshot::Receiver<i64>>) -> Self {
+    pub fn new(
+        input: AttachInput,
+        output: AttachOutput,
+        exit: Option<oneshot::Receiver<i64>>,
+    ) -> Self {
         let (tx, rx) = mpsc::unbounded_channel();
         let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL)));
         let reader = tokio::spawn(read_loop(output, tx, stderr_tail.clone()));
@@ -102,7 +107,9 @@ impl PiSession {
             return Ok(Settled::Cancelled);
         }
 
-        let prompt_id = self.send(json!({ "type": "prompt", "message": message })).await?;
+        let prompt_id = self
+            .send(json!({ "type": "prompt", "message": message }))
+            .await?;
         let mut acked = false;
         let mut settled: Option<Settled> = None;
 
@@ -128,15 +135,24 @@ impl PiSession {
                     if !v.get("success").and_then(Value::as_bool).unwrap_or(false) {
                         bail!("pi rejected the prompt: {}", response_error(v));
                     }
-                    let disposition = v.pointer("/data/disposition").and_then(Value::as_str).unwrap_or("started");
+                    let disposition = v
+                        .pointer("/data/disposition")
+                        .and_then(Value::as_str)
+                        .unwrap_or("started");
                     if disposition == "handled" {
                         return Ok(Settled::Completed);
                     }
                     acked = true;
                 }
-                Record::Json(v) if v.get("type").and_then(Value::as_str) == Some("agent_settled") => {
+                Record::Json(v)
+                    if v.get("type").and_then(Value::as_str) == Some("agent_settled") =>
+                {
                     let aborted = v.get("aborted").and_then(Value::as_bool).unwrap_or(false);
-                    settled = Some(if aborted { Settled::Aborted } else { Settled::Completed });
+                    settled = Some(if aborted {
+                        Settled::Aborted
+                    } else {
+                        Settled::Completed
+                    });
                 }
                 _ => dispatch(&rec, on_event),
             }
@@ -174,21 +190,34 @@ impl PiSession {
 
     /// `get_last_assistant_text`.
     pub async fn last_assistant_text(&mut self) -> Result<Option<String>> {
-        let data = self.request(json!({ "type": "get_last_assistant_text" })).await?;
+        let data = self
+            .request(json!({ "type": "get_last_assistant_text" }))
+            .await?;
         Ok(data.get("text").and_then(Value::as_str).map(str::to_owned))
     }
 
     /// Send any RPC command (an `id` is assigned) and return the response `data` (`null` if absent).
     /// Events received meanwhile are kept for the next `prompt_and_wait`.
     pub async fn request(&mut self, mut command: Value) -> Result<Value> {
-        let kind = command.get("type").and_then(Value::as_str).unwrap_or("?").to_owned();
+        let kind = command
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("?")
+            .to_owned();
         if let Some(reason) = self.closed.clone() {
             return Err(self.closed_error(&reason).await);
         }
-        command.as_object_mut().context("RPC command must be a JSON object")?.remove("id");
+        command
+            .as_object_mut()
+            .context("RPC command must be a JSON object")?
+            .remove("id");
         let id = self.send(command).await?;
         loop {
-            let rec = self.records.recv().await.unwrap_or_else(|| Record::Closed("reader stopped".into()));
+            let rec = self
+                .records
+                .recv()
+                .await
+                .unwrap_or_else(|| Record::Closed("reader stopped".into()));
             match rec {
                 Record::Json(v) if is_response(&v) => {
                     if v.get("id").and_then(Value::as_str) != Some(id.as_str()) {
@@ -201,7 +230,8 @@ impl PiSession {
                 }
                 Record::Closed(reason) => {
                     self.backlog.push_back(Record::Closed(reason.clone()));
-                    return Err(self.closed_error(&reason).await).with_context(|| format!("pi `{kind}`"));
+                    return Err(self.closed_error(&reason).await)
+                        .with_context(|| format!("pi `{kind}`"));
                 }
                 other => self.backlog.push_back(other),
             }
@@ -224,7 +254,10 @@ impl PiSession {
                 }
             }
         };
-        if tokio::time::timeout(Duration::from_secs(10), wait).await.is_err() {
+        if tokio::time::timeout(Duration::from_secs(10), wait)
+            .await
+            .is_err()
+        {
             tracing::warn!("pi did not exit within 10s after stdin closed");
             self.reader.abort();
         }
@@ -233,7 +266,10 @@ impl PiSession {
 
     /// Last stderr lines (most recent last).
     pub fn stderr_tail(&self) -> Vec<String> {
-        self.stderr_tail.lock().map(|t| t.iter().cloned().collect()).unwrap_or_default()
+        self.stderr_tail
+            .lock()
+            .map(|t| t.iter().cloned().collect())
+            .unwrap_or_default()
     }
 
     async fn send(&mut self, mut command: Value) -> Result<String> {
@@ -243,7 +279,10 @@ impl PiSession {
         let mut line = serde_json::to_vec(&command)?;
         line.push(b'\n');
         let stdin = self.stdin.as_mut().context("pi stdin already closed")?;
-        stdin.write_all(&line).await.context("writing to pi stdin")?;
+        stdin
+            .write_all(&line)
+            .await
+            .context("writing to pi stdin")?;
         stdin.flush().await.context("flushing pi stdin")?;
         Ok(id)
     }
@@ -271,7 +310,11 @@ impl PiSession {
                             acked = true;
                         }
                     }
-                    Record::Json(v) if v.get("type").and_then(Value::as_str) == Some("agent_settled") => settled = true,
+                    Record::Json(v)
+                        if v.get("type").and_then(Value::as_str) == Some("agent_settled") =>
+                    {
+                        settled = true
+                    }
                     _ => dispatch(&rec, on_event),
                 }
                 // `abort` responds once the session is idle; `agent_settled` may arrive either side.
@@ -280,7 +323,9 @@ impl PiSession {
                 }
                 if acked && !settled {
                     // Idle already; give a trailing agent_settled a brief chance, then stop.
-                    match tokio::time::timeout(Duration::from_millis(500), self.records.recv()).await {
+                    match tokio::time::timeout(Duration::from_millis(500), self.records.recv())
+                        .await
+                    {
                         Ok(Some(Record::Json(v)))
                             if v.get("type").and_then(Value::as_str) == Some("agent_settled") => {}
                         Ok(Some(rec)) => self.backlog.push_back(rec),
@@ -290,8 +335,14 @@ impl PiSession {
                 }
             }
         };
-        if tokio::time::timeout(ABORT_SETTLE_TIMEOUT, wait).await.is_err() {
-            tracing::warn!("pi did not settle within {}s after abort", ABORT_SETTLE_TIMEOUT.as_secs());
+        if tokio::time::timeout(ABORT_SETTLE_TIMEOUT, wait)
+            .await
+            .is_err()
+        {
+            tracing::warn!(
+                "pi did not settle within {}s after abort",
+                ABORT_SETTLE_TIMEOUT.as_secs()
+            );
         }
     }
 
@@ -328,11 +379,19 @@ fn is_response(v: &Value) -> bool {
 
 fn response_error(v: &Value) -> String {
     v.get("error")
-        .and_then(|e| e.as_str().map(str::to_owned).or_else(|| Some(e.to_string())))
+        .and_then(|e| {
+            e.as_str()
+                .map(str::to_owned)
+                .or_else(|| Some(e.to_string()))
+        })
         .unwrap_or_else(|| "unknown error".into())
 }
 
-async fn read_loop(mut output: AttachOutput, tx: mpsc::UnboundedSender<Record>, tail: Arc<Mutex<VecDeque<String>>>) {
+async fn read_loop(
+    mut output: AttachOutput,
+    tx: mpsc::UnboundedSender<Record>,
+    tail: Arc<Mutex<VecDeque<String>>>,
+) {
     let mut out_buf: Vec<u8> = Vec::new();
     let mut err_buf: Vec<u8> = Vec::new();
     let reason = loop {
@@ -416,22 +475,37 @@ fn dispatch(rec: &Record, on_event: &mut (dyn FnMut(StageEventBody) + Send)) {
                 on_event(ev);
             }
         }
-        Record::Stderr(line) => on_event(StageEventBody::Log { level: "info".into(), message: line.clone() }),
+        Record::Stderr(line) => on_event(StageEventBody::Log {
+            level: "info".into(),
+            message: line.clone(),
+        }),
         Record::Closed(_) => {}
     }
 }
 
 fn log(level: &str, message: String) -> Option<StageEventBody> {
-    Some(StageEventBody::Log { level: level.into(), message })
+    Some(StageEventBody::Log {
+        level: level.into(),
+        message,
+    })
 }
 
 /// Condense one pi session event; `None` for events the live log does not show.
 fn map_event(v: &Value) -> Option<StageEventBody> {
-    let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+    let s = |k: &str| {
+        v.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
     match v.get("type")?.as_str()? {
         "message_update" => {
             let ev = v.get("assistantMessageEvent")?;
-            let delta = ev.get("delta").and_then(Value::as_str).unwrap_or_default().to_owned();
+            let delta = ev
+                .get("delta")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
             match ev.get("type")?.as_str()? {
                 "text_delta" => Some(StageEventBody::TextDelta { delta }),
                 "thinking_delta" => Some(StageEventBody::ThinkingDelta { delta }),
@@ -444,9 +518,18 @@ fn map_event(v: &Value) -> Option<StageEventBody> {
                 return None;
             }
             if msg.get("stopReason").and_then(Value::as_str) == Some("error") {
-                let err = msg.get("errorMessage").and_then(Value::as_str).unwrap_or("unknown error");
+                let err = msg
+                    .get("errorMessage")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown error");
                 // pi error messages can embed a stack trace; keep the description.
-                let err = err.split("; stack=").next().unwrap_or(err).lines().next().unwrap_or(err);
+                let err = err
+                    .split("; stack=")
+                    .next()
+                    .unwrap_or(err)
+                    .lines()
+                    .next()
+                    .unwrap_or(err);
                 return log("error", format!("model error: {err}"));
             }
             let text = content_text(msg.get("content")?, "\n\n");
@@ -458,12 +541,18 @@ fn map_event(v: &Value) -> Option<StageEventBody> {
             args: v.get("args").cloned().unwrap_or(Value::Null),
         }),
         "tool_execution_end" => {
-            let output = v.pointer("/result/content").map(|c| content_text(c, "\n")).unwrap_or_default();
+            let output = v
+                .pointer("/result/content")
+                .map(|c| content_text(c, "\n"))
+                .unwrap_or_default();
             Some(StageEventBody::ToolEnd {
                 tool_call_id: s("toolCallId"),
                 tool_name: s("toolName"),
                 is_error: v.get("isError").and_then(Value::as_bool).unwrap_or(false),
-                duration_ms: v.get("durationMs").and_then(Value::as_f64).map(|d| d.max(0.0) as u64),
+                duration_ms: v
+                    .get("durationMs")
+                    .and_then(Value::as_f64)
+                    .map(|d| d.max(0.0) as u64),
                 output: truncate(output, TOOL_OUTPUT_LIMIT),
             })
         }

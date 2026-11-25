@@ -7,23 +7,23 @@ use bollard::Docker;
 use bollard::container::LogOutput;
 use bollard::exec::{CreateExecOptions, StartExecResults};
 use bollard::models::{
-    ContainerCreateBody, EndpointSettings, HostConfig, Mount as DockerMount, MountType, NetworkConnectRequest,
-    NetworkCreateRequest,
+    ContainerCreateBody, EndpointSettings, HostConfig, Mount as DockerMount, MountType,
+    NetworkConnectRequest, NetworkCreateRequest,
 };
 use bollard::query_parameters::{
     AttachContainerOptionsBuilder, CreateContainerOptionsBuilder, ListContainersOptionsBuilder,
-    ListImagesOptionsBuilder, ListNetworksOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
-    RemoveImageOptionsBuilder, StopContainerOptionsBuilder, UploadToContainerOptionsBuilder,
-    WaitContainerOptionsBuilder,
+    ListImagesOptionsBuilder, ListNetworksOptionsBuilder, LogsOptionsBuilder,
+    RemoveContainerOptionsBuilder, RemoveImageOptionsBuilder, StopContainerOptionsBuilder,
+    UploadToContainerOptionsBuilder, WaitContainerOptionsBuilder,
 };
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use super::image::{self, IMAGE_REPO_PREFIX, ImageSpec};
-use super::pi_rpc::PiSession;
 use super::proxy::{self, RunNetwork};
 use super::{CONTAINER_ARTIFACTS, CONTAINER_PI_DIR, CONTAINER_WORKSPACE, LABEL_APP, LABEL_RUN};
+use crate::pi::PiSession;
 use crate::types::{DockerStatus, ModelInfo, PruneReport};
 
 /// Label with the stage id on agent containers.
@@ -108,65 +108,108 @@ impl Runtime {
     pub async fn connect(data_dir: PathBuf) -> Result<Self> {
         let desktop = dirs::home_dir().map(|h| h.join(".docker/run/docker.sock"));
         let docker = match desktop.filter(|p| p.exists()) {
-            Some(sock) => Docker::connect_with_unix(&sock.to_string_lossy(), DOCKER_TIMEOUT_SECS, bollard::API_DEFAULT_VERSION)
-                .with_context(|| format!("connecting to {}", sock.display()))?,
-            None => Docker::connect_with_defaults().context("connecting to Docker (DOCKER_HOST or /var/run/docker.sock)")?,
+            Some(sock) => Docker::connect_with_unix(
+                &sock.to_string_lossy(),
+                DOCKER_TIMEOUT_SECS,
+                bollard::API_DEFAULT_VERSION,
+            )
+            .with_context(|| format!("connecting to {}", sock.display()))?,
+            None => Docker::connect_with_defaults()
+                .context("connecting to Docker (DOCKER_HOST or /var/run/docker.sock)")?,
         }
         .with_timeout(Duration::from_secs(DOCKER_TIMEOUT_SECS));
         // Negotiate when the daemon is up; otherwise keep the client default (status reports it).
-        let docker = match tokio::time::timeout(Duration::from_secs(5), docker.clone().negotiate_version()).await {
-            Ok(Ok(d)) => d,
-            Ok(Err(e)) => {
-                tracing::warn!("Docker version negotiation failed: {e}");
-                docker
-            }
-            Err(_) => {
-                tracing::warn!("Docker version negotiation timed out");
-                docker
-            }
-        };
+        let docker =
+            match tokio::time::timeout(Duration::from_secs(5), docker.clone().negotiate_version())
+                .await
+            {
+                Ok(Ok(d)) => d,
+                Ok(Err(e)) => {
+                    tracing::warn!("Docker version negotiation failed: {e}");
+                    docker
+                }
+                Err(_) => {
+                    tracing::warn!("Docker version negotiation timed out");
+                    docker
+                }
+            };
         Ok(Self { docker, data_dir })
     }
 
     pub async fn status(&self) -> DockerStatus {
         match tokio::time::timeout(Duration::from_secs(5), self.docker.version()).await {
-            Ok(Ok(v)) => DockerStatus { available: true, version: v.version, error: None },
-            Ok(Err(e)) => DockerStatus { available: false, version: None, error: Some(e.to_string()) },
-            Err(_) => DockerStatus { available: false, version: None, error: Some("Docker did not respond within 5s".into()) },
+            Ok(Ok(v)) => DockerStatus {
+                available: true,
+                version: v.version,
+                error: None,
+            },
+            Ok(Err(e)) => DockerStatus {
+                available: false,
+                version: None,
+                error: Some(e.to_string()),
+            },
+            Err(_) => DockerStatus {
+                available: false,
+                version: None,
+                error: Some("Docker did not respond within 5s".into()),
+            },
         }
     }
 
     /// Build (or reuse cached) agent image for a workspace; returns the image tag.
     /// `log` receives build output lines.
-    pub async fn ensure_agent_image(&self, spec: &ImageSpec, log: &(dyn Fn(String) + Send + Sync)) -> Result<String> {
+    pub async fn ensure_agent_image(
+        &self,
+        spec: &ImageSpec,
+        log: &(dyn Fn(String) + Send + Sync),
+    ) -> Result<String> {
         image::ensure_agent_image(&self.docker, spec, log).await
     }
 
     /// Pi-capable image without a repo (fallback base + pi layer), for model listing and auth refresh.
     pub async fn ensure_tool_image(&self, pi_version: &str) -> Result<String> {
-        image::ensure_tool_image(&self.docker, pi_version, &|line| tracing::info!(target: "jd::image", "{line}")).await
+        image::ensure_tool_image(
+            &self.docker,
+            pi_version,
+            &|line| tracing::info!(target: "jd::image", "{line}"),
+        )
+        .await
     }
 
     /// Create the run's internal network and (re)start its proxy with `allowlist`. Idempotent.
-    pub async fn ensure_run_network(&self, run_id: &str, allowlist: &[String]) -> Result<RunNetwork> {
+    pub async fn ensure_run_network(
+        &self,
+        run_id: &str,
+        allowlist: &[String],
+    ) -> Result<RunNetwork> {
         let net = RunNetwork::for_run(run_id);
         self.ensure_network(&net.network, run_id).await?;
 
-        let proxy_image =
-            image::ensure_proxy_image(&self.docker, &|line| tracing::info!(target: "jd::image", "{line}")).await?;
+        let proxy_image = image::ensure_proxy_image(
+            &self.docker,
+            &|line| tracing::info!(target: "jd::image", "{line}"),
+        )
+        .await?;
         let hosts = proxy::normalize_allowlist(allowlist);
         let hash = proxy::allowlist_hash(&hosts);
         let name = proxy::proxy_name(run_id);
 
         match self.docker.inspect_container(&name, None).await {
             Ok(info) => {
-                let labels = info.config.as_ref().and_then(|c| c.labels.clone()).unwrap_or_default();
+                let labels = info
+                    .config
+                    .as_ref()
+                    .and_then(|c| c.labels.clone())
+                    .unwrap_or_default();
                 let running = info.state.as_ref().and_then(|s| s.running).unwrap_or(false);
-                let same_image = info.config.as_ref().and_then(|c| c.image.as_deref()) == Some(proxy_image.as_str());
+                let same_image = info.config.as_ref().and_then(|c| c.image.as_deref())
+                    == Some(proxy_image.as_str());
                 if running && same_image && labels.get(proxy::LABEL_ALLOWLIST) == Some(&hash) {
                     return Ok(net);
                 }
-                tracing::info!("recreating proxy {name} (allowlist or image changed, or not running)");
+                tracing::info!(
+                    "recreating proxy {name} (allowlist or image changed, or not running)"
+                );
                 self.force_remove(&name).await?;
             }
             Err(e) if is_not_found(&e) => {}
@@ -193,7 +236,10 @@ impl Runtime {
         };
         let id = self
             .docker
-            .create_container(Some(CreateContainerOptionsBuilder::default().name(&name).build()), body)
+            .create_container(
+                Some(CreateContainerOptionsBuilder::default().name(&name).build()),
+                body,
+            )
             .await
             .with_context(|| format!("creating proxy container {name}"))?
             .id;
@@ -213,16 +259,29 @@ impl Runtime {
                     &net.network,
                     NetworkConnectRequest {
                         container: id.clone(),
-                        endpoint_config: Some(EndpointSettings { aliases: Some(vec![name.clone()]), ..Default::default() }),
+                        endpoint_config: Some(EndpointSettings {
+                            aliases: Some(vec![name.clone()]),
+                            ..Default::default()
+                        }),
                     },
                 )
                 .await
                 .with_context(|| format!("connecting proxy to {}", net.network))?;
-            self.docker.start_container(&id, None).await.context("starting proxy")?;
+            self.docker
+                .start_container(&id, None)
+                .await
+                .context("starting proxy")?;
             tokio::time::sleep(Duration::from_millis(300)).await;
-            let info = self.docker.inspect_container(&id, None).await.context("inspecting proxy")?;
+            let info = self
+                .docker
+                .inspect_container(&id, None)
+                .await
+                .context("inspecting proxy")?;
             if !info.state.and_then(|s| s.running).unwrap_or(false) {
-                bail!("proxy exited right after start:\n{}", self.container_logs(&id, 30).await);
+                bail!(
+                    "proxy exited right after start:\n{}",
+                    self.container_logs(&id, 30).await
+                );
             }
             Ok(())
         }
@@ -247,8 +306,11 @@ impl Runtime {
     }
 
     /// Create + start an agent container running `pi --mode rpc --no-session` and attach to it.
+    #[allow(clippy::unnecessary_lazy_evaluations)]
     pub async fn start_agent(&self, spec: &AgentContainerSpec) -> Result<AgentContainer> {
-        tokio::fs::create_dir_all(&spec.pi_dir).await.with_context(|| format!("creating {}", spec.pi_dir.display()))?;
+        tokio::fs::create_dir_all(&spec.pi_dir)
+            .await
+            .with_context(|| format!("creating {}", spec.pi_dir.display()))?;
         tokio::fs::write(spec.pi_dir.join(SYSTEM_PROMPT_FILE), &spec.system_prompt)
             .await
             .context("writing system prompt")?;
@@ -258,7 +320,11 @@ impl Runtime {
             bind(&spec.artifacts_dir, CONTAINER_ARTIFACTS, false),
             bind(&spec.pi_dir, CONTAINER_PI_DIR, false),
         ];
-        mounts.extend(spec.extra_mounts.iter().map(|m| bind(&m.host, &m.container, m.read_only)));
+        mounts.extend(
+            spec.extra_mounts
+                .iter()
+                .map(|m| bind(&m.host, &m.container, m.read_only)),
+        );
 
         let proxy_url = &spec.network.proxy_url;
         let mut env = vec![
@@ -312,7 +378,12 @@ impl Runtime {
     }
 
     /// Run `sh -lc <command>` in `/workspace` of a running container.
-    pub async fn exec(&self, container_id: &str, command: &str, timeout: Duration) -> Result<ExecResult> {
+    pub async fn exec(
+        &self,
+        container_id: &str,
+        command: &str,
+        timeout: Duration,
+    ) -> Result<ExecResult> {
         let pid_file = format!("/tmp/.jd-exec-{}.pid", short_id());
         // Record the pid so a timed-out command can be killed (Docker has no exec kill API).
         let wrapper = format!("echo $$ > {pid_file}; exec sh -lc \"$1\"");
@@ -324,15 +395,24 @@ impl Runtime {
                     attach_stdout: Some(true),
                     attach_stderr: Some(true),
                     working_dir: Some(CONTAINER_WORKSPACE.into()),
-                    cmd: Some(vec!["sh".into(), "-c".into(), wrapper, "jd-exec".into(), command.into()]),
+                    cmd: Some(vec![
+                        "sh".into(),
+                        "-c".into(),
+                        wrapper,
+                        "jd-exec".into(),
+                        command.into(),
+                    ]),
                     ..Default::default()
                 },
             )
             .await
             .context("creating exec")?
             .id;
-        let StartExecResults::Attached { mut output, .. } =
-            self.docker.start_exec(&exec, None).await.context("starting exec")?
+        let StartExecResults::Attached { mut output, .. } = self
+            .docker
+            .start_exec(&exec, None)
+            .await
+            .context("starting exec")?
         else {
             bail!("exec unexpectedly detached");
         };
@@ -363,7 +443,11 @@ impl Runtime {
         } else {
             let mut code = None;
             for _ in 0..20 {
-                let info = self.docker.inspect_exec(&exec).await.context("inspecting exec")?;
+                let info = self
+                    .docker
+                    .inspect_exec(&exec)
+                    .await
+                    .context("inspecting exec")?;
                 if info.running != Some(true) {
                     code = info.exit_code;
                     break;
@@ -373,29 +457,51 @@ impl Runtime {
             code.unwrap_or(-1)
         };
         if !timed_out {
-            let _ = self.quiet_exec(container_id, vec!["rm".into(), "-f".into(), pid_file]).await;
+            let _ = self
+                .quiet_exec(container_id, vec!["rm".into(), "-f".into(), pid_file])
+                .await;
         }
         if buf.len() > EXEC_OUTPUT_LIMIT {
             buf.drain(..buf.len() - EXEC_OUTPUT_LIMIT);
         }
-        Ok(ExecResult { exit_code, output: String::from_utf8_lossy(&buf).into_owned(), timed_out })
+        Ok(ExecResult {
+            exit_code,
+            output: String::from_utf8_lossy(&buf).into_owned(),
+            timed_out,
+        })
     }
 
     /// Stop (10s grace) and remove a container. Missing containers are not an error.
     pub async fn remove_container(&self, container_id: &str) -> Result<()> {
-        match self.docker.stop_container(container_id, Some(StopContainerOptionsBuilder::default().t(10).build())).await {
+        match self
+            .docker
+            .stop_container(
+                container_id,
+                Some(StopContainerOptionsBuilder::default().t(10).build()),
+            )
+            .await
+        {
             Ok(()) => {}
             Err(e) if is_not_found(&e) => return Ok(()),
             // 304: already stopped.
-            Err(bollard::errors::Error::DockerResponseServerError { status_code: 304, .. }) => {}
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 304, ..
+            }) => {}
             Err(e) => tracing::warn!("stopping {container_id}: {e}"),
         }
         self.force_remove(container_id).await
     }
 
     /// Start a short-lived pi RPC container from `image` with `pi_dir` and return `get_available_models`.
-    pub async fn list_models(&self, image: &str, pi_dir: &std::path::Path) -> Result<Vec<ModelInfo>> {
-        let labels = HashMap::from([(LABEL_APP.to_owned(), "1".to_owned()), (LABEL_KIND.to_owned(), "models".to_owned())]);
+    pub async fn list_models(
+        &self,
+        image: &str,
+        pi_dir: &std::path::Path,
+    ) -> Result<Vec<ModelInfo>> {
+        let labels = HashMap::from([
+            (LABEL_APP.to_owned(), "1".to_owned()),
+            (LABEL_KIND.to_owned(), "models".to_owned()),
+        ]);
         let (id, mut pi) = self
             .start_pi_container(PiContainer {
                 name: format!("jd-models-{}", short_id()),
@@ -405,17 +511,27 @@ impl Runtime {
                 args: vec!["--mode".into(), "rpc".into(), "--no-session".into()],
                 working_dir: "/tmp".into(),
                 mounts: vec![bind(pi_dir, CONTAINER_PI_DIR, false)],
-                host_config: HostConfig { network_mode: Some("none".into()), ..Default::default() },
+                host_config: HostConfig {
+                    network_mode: Some("none".into()),
+                    ..Default::default()
+                },
             })
             .await?;
-        let result = tokio::time::timeout(Duration::from_secs(60), pi.request(json!({ "type": "get_available_models" })))
-            .await
-            .map_err(|_| anyhow!("pi get_available_models timed out"))
-            .and_then(|r| r);
+        let result = tokio::time::timeout(
+            Duration::from_secs(60),
+            pi.request(json!({ "type": "get_available_models" })),
+        )
+        .await
+        .map_err(|_| anyhow!("pi get_available_models timed out"))
+        .and_then(|r| r);
         let _ = tokio::time::timeout(Duration::from_secs(5), pi.shutdown()).await;
         let _ = self.force_remove(&id).await;
         let data = result?;
-        let models = data.get("models").and_then(Value::as_array).cloned().unwrap_or_default();
+        let models = data
+            .get("models")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         Ok(models.iter().filter_map(model_info).collect())
     }
 
@@ -423,7 +539,9 @@ impl Runtime {
     pub async fn prune_images(&self) -> Result<PruneReport> {
         let containers = self
             .docker
-            .list_containers(Some(ListContainersOptionsBuilder::default().all(true).build()))
+            .list_containers(Some(
+                ListContainersOptionsBuilder::default().all(true).build(),
+            ))
             .await
             .context("listing containers")?;
         let used: HashSet<String> = containers.into_iter().filter_map(|c| c.image_id).collect();
@@ -435,13 +553,23 @@ impl Runtime {
         let mut candidates: Vec<_> = images
             .into_iter()
             .filter(|img| {
-                img.repo_tags.iter().any(|t| t.starts_with(IMAGE_REPO_PREFIX)) || img.labels.contains_key(LABEL_APP)
+                img.repo_tags
+                    .iter()
+                    .any(|t| t.starts_with(IMAGE_REPO_PREFIX))
+                    || img.labels.contains_key(LABEL_APP)
             })
             .filter(|img| !used.contains(&img.id))
             .collect();
         // Children (agent layers) before their bases so layers are actually freed.
-        candidates.sort_by_key(|img| !img.repo_tags.iter().any(|t| t.starts_with(&format!("{IMAGE_REPO_PREFIX}agent:"))));
-        let mut report = PruneReport { images_removed: 0, bytes_reclaimed: 0 };
+        candidates.sort_by_key(|img| {
+            !img.repo_tags
+                .iter()
+                .any(|t| t.starts_with(&format!("{IMAGE_REPO_PREFIX}agent:")))
+        });
+        let mut report = PruneReport {
+            images_removed: 0,
+            bytes_reclaimed: 0,
+        };
         for img in candidates {
             let opts = RemoveImageOptionsBuilder::default().force(true).build();
             match self.docker.remove_image(&img.id, Some(opts), None).await {
@@ -462,18 +590,30 @@ impl Runtime {
         let filters = HashMap::from([("label", vec![LABEL_APP])]);
         let containers = self
             .docker
-            .list_containers(Some(ListContainersOptionsBuilder::default().all(true).filters(&filters).build()))
+            .list_containers(Some(
+                ListContainersOptionsBuilder::default()
+                    .all(true)
+                    .filters(&filters)
+                    .build(),
+            ))
             .await
             .context("listing app containers")?;
         for c in containers {
             if let Some(id) = c.id {
-                tracing::info!("removing orphaned container {:?}", c.names.unwrap_or_default());
+                tracing::info!(
+                    "removing orphaned container {:?}",
+                    c.names.unwrap_or_default()
+                );
                 self.force_remove(&id).await?;
             }
         }
         let networks = self
             .docker
-            .list_networks(Some(ListNetworksOptionsBuilder::default().filters(&filters).build()))
+            .list_networks(Some(
+                ListNetworksOptionsBuilder::default()
+                    .filters(&filters)
+                    .build(),
+            ))
             .await
             .context("listing app networks")?;
         for n in networks {
@@ -501,12 +641,17 @@ impl Runtime {
             name: name.to_owned(),
             driver: Some("bridge".into()),
             internal: Some(true),
-            labels: Some(HashMap::from([(LABEL_APP.to_owned(), "1".to_owned()), (LABEL_RUN.to_owned(), run_id.to_owned())])),
+            labels: Some(HashMap::from([
+                (LABEL_APP.to_owned(), "1".to_owned()),
+                (LABEL_RUN.to_owned(), run_id.to_owned()),
+            ])),
             ..Default::default()
         };
         match self.docker.create_network(req).await {
             Ok(_) => Ok(()),
-            Err(bollard::errors::Error::DockerResponseServerError { status_code: 409, .. }) => Ok(()),
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 409, ..
+            }) => Ok(()),
             Err(e) => Err(e).with_context(|| format!("creating network {name}")),
         }
     }
@@ -535,7 +680,14 @@ impl Runtime {
         };
         let id = self
             .docker
-            .create_container(Some(CreateContainerOptionsBuilder::default().name(&c.name).build()), body)
+            .create_container(
+                Some(
+                    CreateContainerOptionsBuilder::default()
+                        .name(&c.name)
+                        .build(),
+                ),
+                body,
+            )
             .await
             .with_context(|| format!("creating container {} from {}", c.name, c.image))?
             .id;
@@ -557,15 +709,22 @@ impl Runtime {
                 )
                 .await
                 .context("attaching to container")?;
-            self.docker.start_container(&id, None).await.context("starting container")?;
+            self.docker
+                .start_container(&id, None)
+                .await
+                .context("starting container")?;
             let (exit_tx, exit_rx) = oneshot::channel();
             let docker = self.docker.clone();
             let wait_id = id.clone();
             tokio::spawn(async move {
-                let opts = WaitContainerOptionsBuilder::default().condition("not-running").build();
+                let opts = WaitContainerOptionsBuilder::default()
+                    .condition("not-running")
+                    .build();
                 let code = match docker.wait_container(&wait_id, Some(opts)).next().await {
                     Some(Ok(r)) => r.status_code,
-                    Some(Err(bollard::errors::Error::DockerContainerWaitError { code, .. })) => code,
+                    Some(Err(bollard::errors::Error::DockerContainerWaitError {
+                        code, ..
+                    })) => code,
                     _ => return,
                 };
                 let _ = exit_tx.send(code);
@@ -586,18 +745,27 @@ impl Runtime {
     }
 
     async fn force_remove(&self, container: &str) -> Result<()> {
-        let opts = RemoveContainerOptionsBuilder::default().force(true).v(true).build();
+        let opts = RemoveContainerOptionsBuilder::default()
+            .force(true)
+            .v(true)
+            .build();
         match self.docker.remove_container(container, Some(opts)).await {
             Ok(()) => Ok(()),
             Err(e) if is_not_found(&e) => Ok(()),
             // 409: removal already in progress.
-            Err(bollard::errors::Error::DockerResponseServerError { status_code: 409, .. }) => Ok(()),
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 409, ..
+            }) => Ok(()),
             Err(e) => Err(e).with_context(|| format!("removing container {container}")),
         }
     }
 
     pub(crate) async fn container_logs(&self, id: &str, tail: usize) -> String {
-        let opts = LogsOptionsBuilder::default().stdout(true).stderr(true).tail(&tail.to_string()).build();
+        let opts = LogsOptionsBuilder::default()
+            .stdout(true)
+            .stderr(true)
+            .tail(&tail.to_string())
+            .build();
         let mut stream = self.docker.logs(id, Some(opts));
         let mut out = Vec::new();
         while let Some(Ok(chunk)) = stream.next().await {
@@ -612,11 +780,18 @@ impl Runtime {
             .docker
             .create_exec(
                 container_id,
-                CreateExecOptions::<String> { attach_stdout: Some(true), attach_stderr: Some(true), cmd: Some(cmd), ..Default::default() },
+                CreateExecOptions::<String> {
+                    attach_stdout: Some(true),
+                    attach_stderr: Some(true),
+                    cmd: Some(cmd),
+                    ..Default::default()
+                },
             )
             .await?
             .id;
-        if let StartExecResults::Attached { mut output, .. } = self.docker.start_exec(&exec, None).await? {
+        if let StartExecResults::Attached { mut output, .. } =
+            self.docker.start_exec(&exec, None).await?
+        {
             while output.next().await.is_some() {}
         }
         Ok(())
@@ -629,7 +804,9 @@ impl Runtime {
              p=$(cat {pid_file} 2>/dev/null) && [ -n \"$p\" ] && kill_tree $p; rm -f {pid_file}"
         );
         let kill = self.quiet_exec(container_id, vec!["sh".into(), "-c".into(), script]);
-        if let Err(e) = tokio::time::timeout(Duration::from_secs(10), kill).await.unwrap_or_else(|_| Err(anyhow!("timed out")))
+        if let Err(e) = tokio::time::timeout(Duration::from_secs(10), kill)
+            .await
+            .unwrap_or_else(|_| Err(anyhow!("timed out")))
         {
             tracing::warn!("killing timed-out exec in {container_id}: {e:#}");
         }
@@ -660,14 +837,20 @@ fn bind(host: &std::path::Path, container: &str, read_only: bool) -> DockerMount
 
 fn short_id() -> String {
     const ALPHABET: [char; 36] = [
-        'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w',
-        'x', 'y', 'z', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+        'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r',
+        's', 't', 'u', 'v', 'w', 'x', 'y', 'z', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
     ];
     nanoid::nanoid!(8, &ALPHABET)
 }
 
 fn is_not_found(e: &bollard::errors::Error) -> bool {
-    matches!(e, bollard::errors::Error::DockerResponseServerError { status_code: 404, .. })
+    matches!(
+        e,
+        bollard::errors::Error::DockerResponseServerError {
+            status_code: 404,
+            ..
+        }
+    )
 }
 
 fn model_info(m: &Value) -> Option<ModelInfo> {
