@@ -1,4 +1,3 @@
-// Typed wrappers for every Tauri command in src-tauri/src/commands/, plus event listeners.
 // Rejected commands show an error toast and rethrow so callers can stop their flow.
 
 import { invoke } from "@tauri-apps/api/core";
@@ -47,11 +46,9 @@ async function call<T>(cmd: string, args?: Record<string, unknown>, opts: CallOp
 }
 
 export const api = {
-  // environment
   dockerStatus: (opts?: CallOptions) => call<DockerStatus>("docker_status", undefined, opts),
   pruneImages: () => call<PruneReport>("prune_images"),
 
-  // settings, prompts, models
   getSettings: () => call<GlobalSettings>("get_settings"),
   saveSettings: (settings: GlobalSettings) => call<GlobalSettings>("save_settings", { settings }),
   defaultPrompt: (role: Role) => call<string>("default_prompt", { role }),
@@ -62,12 +59,10 @@ export const api = {
   deleteRepoPrompts: (role: Role, repoId: Id) => call<void>("delete_repo_prompts", { role, repoId }),
   listModels: (refresh: boolean, opts?: CallOptions) => call<ModelInfo[]>("list_models", { refresh }, opts),
 
-  // host accounts
   listHostAccounts: () => call<HostAccount[]>("list_host_accounts"),
   saveHostAccount: (input: HostAccountInput) => call<HostAccount>("save_host_account", { input }),
   deleteHostAccount: (id: Id) => call<void>("delete_host_account", { id }),
 
-  // repos
   listRepos: () => call<Repo[]>("list_repos"),
   addRepo: (input: AddRepoInput) => call<Repo>("add_repo", { input }),
   updateRepoSettings: (id: Id, settings: RepoSettings) => call<Repo>("update_repo_settings", { id, settings }),
@@ -76,7 +71,6 @@ export const api = {
   deleteRepo: (id: Id) => call<void>("delete_repo", { id }),
   listBranches: (repoId: Id) => call<BranchList>("list_branches", { repoId }),
 
-  // runs
   createRun: (input: CreateRunInput) => call<Run>("create_run", { input }),
   listRuns: () => call<Run[]>("list_runs"),
   getRun: (runId: RunId) => call<RunDetail>("get_run", { runId }),

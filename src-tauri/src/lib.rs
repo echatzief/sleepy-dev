@@ -17,7 +17,6 @@ use tauri_plugin_notification::NotificationExt;
 use crate::pipeline::EventSink;
 use crate::types::{Run, StageEvent, events};
 
-/// Forwards pipeline events to the webview and macOS notifications.
 struct TauriSink(AppHandle);
 
 impl EventSink for TauriSink {

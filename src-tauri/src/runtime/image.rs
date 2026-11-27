@@ -1,25 +1,3 @@
-//! Agent image = repo base image + pi layer.
-//!
-//! Base resolution order (in the workspace):
-//! 1. `.devcontainer/devcontainer.json` (or `.devcontainer.json`): `image`, or `build.dockerfile`
-//!    + `build.context` + `build.args` (+ `build.target`; legacy top-level `dockerFile`/`context`).
-//!      Paths are relative to the devcontainer.json's folder and must stay inside the workspace.
-//!      Devcontainer features and compose setups are ignored (logged).
-//! 2. `Dockerfile` at the repo root.
-//! 3. Fallback `jobless-developer/base:<hash>`: a full build image (Debian trixie; Rust with clippy and
-//!    rustfmt, Node with pnpm/yarn, Python with uv, Go, Java with Maven, and common native -dev
-//!    libraries including GTK/WebKit for Tauri). See `assets/base.Dockerfile`.
-//!
-//! Repo Dockerfiles are built (classic builder) from an in-memory tar of the context directory,
-//! excluding `.git` and paths matched by a minimal `.dockerignore` reading; the result is tagged
-//! `jobless-developer/base:<sha256(config files)[..16]>`. A devcontainer `image` is pulled if absent.
-//!
-//! The pi layer installs its own Node runtime under `/opt/jd-node` and
-//! `@earendil-works/pi-coding-agent@<pi_version>` under `/opt/jd-pi`, so it never conflicts with the
-//! repo's toolchain. Tag: `jobless-developer/agent:<sha256(base config files + pi version + layer)[..16]>`
-//! (the base image id stands in for its config files). Existing tags are reused, never rebuilt.
-//! All built images carry the label `dev.jobless-developer=1`.
-
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
@@ -40,7 +18,6 @@ const INSTALL_PI_SH: &str = include_str!("../../assets/install-pi.sh");
 const PROXY_DOCKERFILE: &str = include_str!("../../assets/proxy.Dockerfile");
 const TINYPROXY_CONF: &str = include_str!("../../assets/tinyproxy.conf");
 
-/// Name the repo Dockerfile is injected under in the build context.
 const INJECTED_DOCKERFILE: &str = ".jobless-developer.Dockerfile";
 
 pub type Log<'a> = &'a (dyn Fn(String) + Send + Sync);
@@ -51,25 +28,19 @@ pub struct ImageSpec {
     pub pi_version: String,
 }
 
-/// Where the base image comes from.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BaseSource {
-    /// Prebuilt image reference (devcontainer `image`).
     Image(String),
-    /// Repo Dockerfile build.
     Dockerfile {
         context_dir: PathBuf,
         dockerfile: PathBuf,
         args: HashMap<String, String>,
         target: Option<String>,
-        /// Config file contents feeding the content hash (devcontainer.json, Dockerfile).
         config: Vec<u8>,
     },
-    /// App fallback base image.
     Fallback,
 }
 
-/// Resolve the base image source for a workspace (see module docs).
 pub fn resolve_base(workspace: &Path, log: Log<'_>) -> Result<BaseSource> {
     let root = workspace
         .canonicalize()
@@ -187,7 +158,7 @@ fn devcontainer_source(
     }))
 }
 
-/// Canonicalize `path` and require it to be inside `root`.
+/// Paths taken from repo config must stay inside the workspace.
 fn contained(root: &Path, path: &Path) -> Result<PathBuf> {
     let canon = path
         .canonicalize()
@@ -207,7 +178,6 @@ pub fn short_hash(parts: &[&[u8]]) -> String {
     hex::encode(h.finalize())[..16].to_owned()
 }
 
-/// Image id if `reference` exists locally.
 pub async fn image_id(docker: &Docker, reference: &str) -> Result<Option<String>> {
     match docker.inspect_image(reference).await {
         Ok(info) => Ok(Some(info.id.unwrap_or_default())),
@@ -218,7 +188,6 @@ pub async fn image_id(docker: &Docker, reference: &str) -> Result<Option<String>
     }
 }
 
-/// Build (if missing) and return the agent image for `spec`.
 pub async fn ensure_agent_image(docker: &Docker, spec: &ImageSpec, log: Log<'_>) -> Result<String> {
     let source = {
         let workspace = spec.workspace.clone();
@@ -234,13 +203,11 @@ pub async fn ensure_agent_image(docker: &Docker, spec: &ImageSpec, log: Log<'_>)
     ensure_pi_layer(docker, &base, &spec.pi_version, log).await
 }
 
-/// Fallback base + pi layer: a pi-capable image independent of any repo.
 pub async fn ensure_tool_image(docker: &Docker, pi_version: &str, log: Log<'_>) -> Result<String> {
     let base = ensure_base_image(docker, &BaseSource::Fallback, log).await?;
     ensure_pi_layer(docker, &base, pi_version, log).await
 }
 
-/// Proxy image (tinyproxy on alpine) from assets.
 pub async fn ensure_proxy_image(docker: &Docker, log: Log<'_>) -> Result<String> {
     let tag = format!(
         "{IMAGE_REPO_PREFIX}proxy:{}",
@@ -257,7 +224,6 @@ pub async fn ensure_proxy_image(docker: &Docker, log: Log<'_>) -> Result<String>
     Ok(tag)
 }
 
-/// Returns a local reference to the base image (built or pulled if needed).
 async fn ensure_base_image(docker: &Docker, source: &BaseSource, log: Log<'_>) -> Result<String> {
     match source {
         BaseSource::Image(reference) => {
@@ -432,7 +398,6 @@ fn with_default_tag(reference: &str) -> String {
     }
 }
 
-/// Tar of in-memory files (asset build contexts).
 pub fn assets_tar(files: &[(&str, &[u8])]) -> Result<Vec<u8>> {
     let mut builder = tar::Builder::new(Vec::new());
     for (name, data) in files {
@@ -446,8 +411,6 @@ pub fn assets_tar(files: &[(&str, &[u8])]) -> Result<Vec<u8>> {
     Ok(builder.into_inner()?)
 }
 
-/// Tar the build context `dir` (minus `.git` and `.dockerignore` matches) plus `dockerfile`
-/// injected as `INJECTED_DOCKERFILE`.
 fn context_tar(dir: &Path, dockerfile: &Path) -> Result<Vec<u8>> {
     let ignore = DockerIgnore::load(dir);
     let mut builder = tar::Builder::new(Vec::new());
@@ -506,8 +469,7 @@ fn unix_path(p: &Path) -> String {
         .join("/")
 }
 
-/// Minimal `.dockerignore`: exclusion patterns with `*`, `?` and `**`; a pattern also excludes
-/// everything below a matched directory. `!` re-inclusions are not supported (skipped).
+/// `!` re-inclusions are not supported (skipped).
 struct DockerIgnore {
     patterns: Vec<String>,
 }
@@ -548,7 +510,6 @@ impl DockerIgnore {
     }
 }
 
-/// Glob over `/`-separated paths: `*` and `?` stay within a segment, `**` spans segments.
 fn glob_match(pattern: &str, path: &str) -> bool {
     fn rec(p: &[u8], s: &[u8]) -> bool {
         match p.first() {

@@ -9,7 +9,6 @@ pub enum PromptScope {
     Repo,
 }
 
-/// One saved version of a system prompt. The highest version per (role, scope, repo) is active.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptVersion {

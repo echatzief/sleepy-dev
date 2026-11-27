@@ -2,10 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{Id, RunId, Usage};
 
-/// Condensed pi event for the live log. Deltas are streamed but never persisted.
-///
-/// `seq` is unique and increasing across all events (persisted events use it as their DB row id;
-/// live-only deltas get their own). Within a stage, events are emitted in `seq` order.
+/// Deltas are streamed but never persisted. `seq` is unique and increasing across all events;
+/// within a stage, events are emitted in `seq` order.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StageEvent {
@@ -24,15 +22,12 @@ pub struct StageEvent {
     rename_all_fields = "camelCase"
 )]
 pub enum StageEventBody {
-    /// Streaming assistant text (live only).
     TextDelta {
         delta: String,
     },
-    /// Streaming thinking text (live only).
     ThinkingDelta {
         delta: String,
     },
-    /// Completed assistant text block.
     AssistantText {
         text: String,
     },
@@ -48,7 +43,6 @@ pub enum StageEventBody {
         duration_ms: Option<u64>,
         output: String,
     },
-    /// Host-side progress (image build, validation, git) and pi stderr.
     Log {
         level: String,
         message: String,
@@ -78,10 +72,7 @@ pub struct StagePartial {
     pub thinking: String,
 }
 
-/// Tauri event names emitted to the UI.
 pub mod events {
-    /// Payload: `Run`.
     pub const RUN_UPDATED: &str = "run-updated";
-    /// Payload: `StageEvent`.
     pub const STAGE_EVENT: &str = "stage-event";
 }

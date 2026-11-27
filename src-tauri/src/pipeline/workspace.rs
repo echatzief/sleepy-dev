@@ -1,6 +1,3 @@
-//! Host-side stages and workspace lifecycle: Prepare (workspace, config snapshot, image, network),
-//! Push (push + open PR/MR) and workspace removal.
-
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -16,7 +13,6 @@ use crate::runtime::ImageSpec;
 use crate::state::run_dir;
 use crate::types::*;
 
-/// Name of the repo config dir snapshotted at Prepare.
 const CONFIG_DIR: &str = ".jobless-developer";
 
 impl Orchestrator {
@@ -209,8 +205,6 @@ impl Orchestrator {
         Ok(Some(head))
     }
 
-    /// Account and remote URL a run's PR goes to. Local repos use their recorded remote (else
-    /// `origin`), which must belong to a host account.
     async fn push_target(&self, repo: &Repo) -> Result<(HostAccount, String)> {
         let remote_url = match (&repo.remote_url, repo.kind, &repo.local_path) {
             (Some(url), _, _) => url.clone(),
@@ -243,7 +237,6 @@ impl Orchestrator {
         Ok((account, remote_url))
     }
 
-    /// Git HTTPS credentials of a repo's host account, if it has one.
     pub(crate) async fn repo_auth(&self, repo: &Repo) -> Result<Option<GitAuth>> {
         let Some(id) = repo.host_account_id else {
             return Ok(None);
@@ -256,7 +249,6 @@ impl Orchestrator {
         }))
     }
 
-    /// Delete the run's workspace (worktree or clone) and transient dirs; keeps artifacts.
     pub(crate) async fn remove_workspace(&self, run: &Run) -> Result<()> {
         let rdir = run_dir(&self.data_dir, &run.id);
         for transient in ["pi", "image-src"] {
@@ -304,7 +296,6 @@ fn pr_noun(kind: HostKind) -> &'static str {
     }
 }
 
-/// Copy `<workspace>/.jobless-developer` (regular files and dirs only) to `<dest>/.jobless-developer`.
 async fn snapshot_config(workspace: &Path, dest: &Path) -> Result<()> {
     let (src, dest) = (workspace.join(CONFIG_DIR), dest.to_path_buf());
     tokio::task::spawn_blocking(move || {
@@ -337,7 +328,6 @@ fn copy_tree(src: &Path, dest: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Extract the tree of `sha` (via `git archive`) into a fresh `dest`.
 pub(crate) async fn export_commit(workspace: &Path, sha: &str, dest: &Path) -> Result<()> {
     let out = tokio::process::Command::new("git")
         .current_dir(workspace)

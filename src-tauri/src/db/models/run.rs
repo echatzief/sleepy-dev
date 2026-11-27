@@ -4,7 +4,6 @@ use rusqlite::{Connection, OptionalExtension, Row};
 use crate::db::{dec, json_col};
 use crate::types::*;
 
-/// Partial update of a run row. `None` fields are left untouched.
 #[derive(Debug, Clone, Default)]
 pub struct RunPatch {
     pub status: Option<RunStatus>,

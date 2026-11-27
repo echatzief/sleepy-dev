@@ -1,6 +1,3 @@
-//! macOS Keychain storage for git host tokens. Service `dev.jobless-developer`,
-//! account `host-account-<id>`.
-
 use anyhow::{Context, Result};
 
 const SERVICE: &str = "dev.jobless-developer";
@@ -27,7 +24,6 @@ pub fn get_host_token(account_id: i64) -> Result<String> {
     }
 }
 
-/// Missing entries are not an error.
 pub fn delete_host_token(account_id: i64) -> Result<()> {
     match entry(account_id)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),

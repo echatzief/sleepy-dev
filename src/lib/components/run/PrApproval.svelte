@@ -9,7 +9,6 @@
 
   const editable = $derived(run.status === "awaiting_pr_approval");
 
-  // Local edits over the stored PR text; cleared on save.
   let edits = $state<{ title?: string; body?: string; draft?: boolean }>({});
   const title = $derived(edits.title ?? run.prTitle ?? "");
   const body = $derived(edits.body ?? run.prBody ?? "");

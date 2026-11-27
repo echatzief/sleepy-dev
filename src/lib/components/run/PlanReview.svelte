@@ -18,7 +18,6 @@
   let feedbackText = $state("");
   let busy = $state(false);
 
-  // A new version arrived: show it.
   let lastCount = $state(0);
   $effect(() => {
     if (versions.length !== lastCount) {

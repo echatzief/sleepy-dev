@@ -42,7 +42,6 @@ impl Database {
         .await
     }
 
-    /// Oldest first.
     pub async fn list_feedback(&self, run_id: &str) -> Result<Vec<ChangeFeedback>> {
         let run_id = run_id.to_owned();
         self.call(move |c| {

@@ -36,7 +36,6 @@
     return b && b.t === t ? (b as Extract<Block, { t: T }>) : undefined;
   }
 
-  /** Thinking ends when anything else arrives. */
   function settleStreaming() {
     for (const b of blocks) {
       if (b.t === "thinking") b.streaming = false;
@@ -128,7 +127,6 @@
     version++;
   }
 
-  /** Seed the in-progress message (streamed before this log was opened). */
   function applyPartial(thinking: string, text: string) {
     if (thinking) blocks.push({ t: "thinking", key: nextKey++, text: thinking, streaming: !text });
     if (text) blocks.push({ t: "assistant", key: nextKey++, text, streaming: true });
@@ -171,7 +169,6 @@
       .finally(() => {
         loading = false;
         if (lastSeq === null && !cancelled) {
-          // Loading failed: show what streams from now on.
           lastSeq = 0;
           for (const ev of buffered) applyLive(ev);
           buffered.length = 0;

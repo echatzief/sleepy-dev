@@ -1,12 +1,8 @@
-//! Task messages sent as the first prompt of each agent stage, plus the strict output contract and
-//! the artifact-fix follow-up.
-
 use std::fmt::Write as _;
 
 use crate::runtime::CONTAINER_ARTIFACTS;
 use crate::types::{ChangeFeedback, DiffSide, Finding, FindingStatus, Severity, ValidationResult};
 
-/// Artifact file names under `/jobless-developer/run` (host: `runs/<id>/artifacts`).
 pub const PLAN_FILE: &str = "plan.md";
 pub const IMPLEMENTATION_SUMMARY_FILE: &str = "implementation-summary.md";
 pub const VALIDATION_COMMANDS_FILE: &str = "validation-commands.json";
@@ -20,12 +16,9 @@ pub fn review_summary_file(pass: u32) -> String {
     format!("review-summary-pass-{pass}.md")
 }
 
-/// Diffs longer than this are truncated in task messages (agents can run `git diff` themselves).
 pub const DIFF_LIMIT: usize = 60_000;
-/// Validation output carried into prompts.
 const VALIDATION_OUTPUT_LIMIT: usize = 6_000;
 
-/// Inputs shared by all stages.
 #[derive(Debug, Clone)]
 pub struct RunContext {
     pub title: String,
@@ -37,24 +30,17 @@ pub struct RunContext {
 
 #[derive(Debug, Clone, Default)]
 pub struct PlannerInput {
-    /// Latest plan version when revising.
     pub previous_plan: Option<String>,
-    /// Plan-review feedback.
     pub plan_feedback: Option<String>,
-    /// Change-review feedback that sent the run back to planning.
     pub change_feedback: Option<ChangeFeedback>,
-    /// Current diff vs base when the branch already has changes.
     pub diff: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct ImplementerInput {
     pub plan: String,
-    /// Feedback from the user's change review (rejection to the implementer).
     pub change_feedback: Option<ChangeFeedback>,
-    /// Current diff vs base when the branch already has changes.
     pub diff: Option<String>,
-    /// Required checks the host runs afterwards; empty → the agent reports its own.
     pub validation_commands: Vec<String>,
 }
 
@@ -64,11 +50,8 @@ pub struct ReviewerInput {
     pub pass: u32,
     pub max_passes: u32,
     pub diff: String,
-    /// Findings of earlier passes in this review loop.
     pub previous_findings: Vec<Finding>,
-    /// Failed checks of the previous stage (implementer or previous pass).
     pub validation_failures: Vec<ValidationResult>,
-    /// The user's latest change-review feedback, if the loop follows a rejection.
     pub change_feedback: Option<ChangeFeedback>,
     pub validation_commands: Vec<String>,
 }
@@ -77,9 +60,7 @@ pub struct ReviewerInput {
 pub struct PrWriterInput {
     pub plan: String,
     pub diff: String,
-    /// Findings of the last review pass still `open`.
     pub open_findings: Vec<Finding>,
-    /// Latest validation results.
     pub validations: Vec<ValidationResult>,
 }
 
@@ -245,7 +226,6 @@ pub fn pr_writer_task(run: &RunContext, input: &PrWriterInput) -> String {
     m
 }
 
-/// Follow-up prompt when required artifacts are missing or invalid.
 pub fn artifact_fix_message(problems: &[String]) -> String {
     let mut m = String::from(
         "The required output files are missing or invalid, so the pipeline cannot continue:\n\n",
@@ -256,8 +236,6 @@ pub fn artifact_fix_message(problems: &[String]) -> String {
     m.push_str("\nFix the output files now, following the output contract from the task exactly. Do not redo the rest of the work.\n");
     m
 }
-
-// ---- sections ------------------------------------------------------------------------------------
 
 fn request_section(m: &mut String, run: &RunContext) {
     let _ = write!(
@@ -384,7 +362,6 @@ fn finding_line(f: &Finding) -> String {
     )
 }
 
-/// Markdown blockquote.
 fn quote(text: &str) -> String {
     text.trim()
         .lines()
@@ -399,7 +376,6 @@ fn quote(text: &str) -> String {
         .join("\n")
 }
 
-/// Code fence that cannot be closed by the content.
 fn fenced(text: &str, lang: &str) -> String {
     let mut fence = String::from("```");
     while text.contains(&fence) {

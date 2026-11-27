@@ -1,5 +1,3 @@
-//! Query methods of `Database`, one `impl Database` block per entity.
-
 mod events;
 mod feedback;
 mod findings;

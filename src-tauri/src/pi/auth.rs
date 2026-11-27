@@ -1,15 +1,5 @@
-//! Reuse of the user's pi login (`~/.pi/agent/auth.json`).
-//!
-//! Containers never mount the host file. Per stage the host:
-//! 1. Under a process-wide mutex, refreshes OAuth credentials expiring within 60 minutes (using pi's
-//!    own refresh code — `ModelRuntime.getAuth` from the installed pi package — inside a short-lived
-//!    container on the default bridge network, against a temp copy of auth.json) and writes changed
-//!    credentials back to the host file atomically (temp file + rename, mode 0600).
-//! 2. Copies auth.json (+ models.json / models-store.json if present) into the stage's pi dir with a
-//!    minimal settings.json.
-//!
-//! API-key credentials need no refresh. After the stage, `writeback` merges any credential pi
-//! refreshed mid-stage (newer `expires`) back into the host file under the same mutex.
+//! Containers never mount the host auth.json. Refresh and writeback run under a process-wide
+//! mutex and write the host file atomically (temp file + rename, mode 0600).
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -29,12 +19,10 @@ use crate::runtime::LABEL_APP;
 use crate::runtime::docker::{LABEL_KIND, Runtime};
 
 const REFRESH_SCRIPT: &str = include_str!("../../assets/pi-auth-refresh.mjs");
-/// Refresh OAuth credentials that expire within this window.
 const REFRESH_WINDOW_MS: i64 = 60 * 60 * 1000;
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub struct PiAuth {
-    /// `~/.pi/agent` (or `$PI_CODING_AGENT_DIR`).
     pub host_dir: PathBuf,
     lock: tokio::sync::Mutex<()>,
 }
@@ -47,7 +35,6 @@ impl PiAuth {
         }
     }
 
-    /// `$PI_CODING_AGENT_DIR` or `~/.pi/agent`.
     pub fn default_host_dir() -> PathBuf {
         std::env::var_os("PI_CODING_AGENT_DIR")
             .map(PathBuf::from)
@@ -59,8 +46,6 @@ impl PiAuth {
         self.host_dir.join("auth.json")
     }
 
-    /// Ensure fresh credentials and populate `dest` (created if missing). `image` is any agent image
-    /// with pi installed, used for refreshing.
     pub async fn prepare_stage_dir(
         &self,
         runtime: &Runtime,
@@ -153,7 +138,6 @@ impl PiAuth {
         Ok(())
     }
 
-    /// Merge newer credentials from `stage_dir/auth.json` back into the host auth.json.
     pub async fn writeback(&self, stage_dir: &Path) -> Result<()> {
         let _guard = self.lock.lock().await;
         let Some(stage) = read_auth(&stage_dir.join("auth.json"))? else {
@@ -173,7 +157,6 @@ impl PiAuth {
         Ok(())
     }
 
-    /// Run pi's refresh code in a container over a temp copy; returns the refreshed auth data.
     async fn refresh(
         &self,
         runtime: &Runtime,
@@ -351,7 +334,6 @@ fn read_auth(path: &Path) -> Result<Option<Map<String, Value>>> {
     }
 }
 
-/// Write `data` to `path` via a temp file in the same dir + rename, mode 0600.
 fn write_auth_atomic(path: &Path, data: &Map<String, Value>) -> Result<()> {
     let dir = path.parent().context("auth path has no parent")?;
     std::fs::create_dir_all(dir)?;
@@ -383,9 +365,6 @@ fn expires(c: &Value) -> Option<i64> {
         .and_then(|e| e.as_i64().or_else(|| e.as_f64().map(|f| f as i64)))
 }
 
-/// `base` with every OAuth credential from `newer` that has a later `expires` than `base`'s.
-/// Providers missing from `base` are added only when `existing_only` is false. Returns `None` when
-/// nothing changes.
 fn merge_newer(
     base: &Map<String, Value>,
     newer: &Map<String, Value>,

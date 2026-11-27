@@ -1,7 +1,3 @@
-//! Tauri IPC commands. This module is the UI contract; `src/lib/api.ts` wraps every command.
-//! Errors are returned as display strings. Each domain file holds its commands together with the
-//! `impl AppState` logic behind them, so that logic can be driven without Tauri.
-
 pub mod changes;
 pub mod docker;
 pub mod host_accounts;

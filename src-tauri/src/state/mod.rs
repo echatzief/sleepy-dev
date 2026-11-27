@@ -1,6 +1,3 @@
-//! Managed Tauri state (`AppState`), the lazily connected Docker runtime (`runtime`) and the
-//! data-dir layout helpers (`paths`).
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -16,9 +13,7 @@ pub mod runtime;
 pub use paths::*;
 pub use runtime::*;
 
-/// Managed Tauri state.
 pub struct AppState {
-    /// `~/Library/Application Support/jobless-developer`
     pub data_dir: PathBuf,
     pub db: Database,
     pub runtime: Arc<LazyRuntime>,
@@ -27,9 +22,6 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// Open the DB, recover interrupted runs, scrub leftover stage pi dirs (they hold credential
-    /// copies) and build the orchestrator. Docker is connected lazily (see `LazyRuntime`), so a
-    /// missing Docker never prevents startup.
     pub async fn init(data_dir: PathBuf, sink: Arc<dyn EventSink>) -> Result<Self> {
         std::fs::create_dir_all(&data_dir)
             .with_context(|| format!("creating {}", data_dir.display()))?;

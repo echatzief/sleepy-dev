@@ -17,7 +17,6 @@ pub struct PlanVersion {
     pub version: i64,
     pub content: String,
     pub author: PlanAuthor,
-    /// Feedback that triggered this version (planner-authored revisions).
     pub feedback: Option<String>,
     pub created_at: String,
 }

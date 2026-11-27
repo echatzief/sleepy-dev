@@ -1,6 +1,5 @@
 use crate::types::*;
 
-/// Default global settings (seeded on first start).
 pub fn default_settings() -> GlobalSettings {
     let strong = RoleModel {
         model: "anthropic/claude-opus-5-5".into(),

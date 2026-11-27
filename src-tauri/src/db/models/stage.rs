@@ -5,14 +5,11 @@ use serde::Serialize;
 use crate::db::dec;
 use crate::types::*;
 
-/// Inputs of a stage, stored with it so retry re-runs it identically.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StageParams {
-    /// Plan feedback that triggered a planner revision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_feedback: Option<String>,
-    /// Change-review feedback round (`feedback.id`) that triggered a planner/implementer stage.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change_feedback_id: Option<Id>,
 }

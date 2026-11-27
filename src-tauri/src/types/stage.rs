@@ -29,7 +29,6 @@ pub struct Stage {
     pub id: Id,
     pub run_id: RunId,
     pub kind: StageKind,
-    /// Review pass number for reviewer stages; attempt counter otherwise.
     pub iteration: u32,
     pub status: StageStatus,
     pub model: Option<String>,

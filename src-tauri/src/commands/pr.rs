@@ -5,7 +5,6 @@ use crate::types::*;
 
 use super::{CmdResult, err};
 
-/// Valid in `AwaitingPrApproval`.
 #[tauri::command]
 pub async fn update_pr(
     state: State<'_, AppState>,
@@ -21,7 +20,6 @@ pub async fn update_pr(
         .map_err(err)
 }
 
-/// Valid in `AwaitingPrApproval`; pushes and opens the PR/MR, then cleans up the workspace.
 #[tauri::command]
 pub async fn approve_pr(state: State<'_, AppState>, run_id: RunId) -> CmdResult<()> {
     state.orchestrator.approve_pr(&run_id).await.map_err(err)

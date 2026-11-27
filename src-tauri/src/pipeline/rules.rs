@@ -1,11 +1,7 @@
-//! Pure pipeline rules: state-transition guards, the review-loop termination rule, effective
-//! settings resolution, run titles and branch names.
-
 use anyhow::{Result, bail};
 
 use crate::types::{GlobalSettings, Repo, Role, RoleModel, RoleModelOverrides, Run, RunStatus};
 
-/// User actions guarded by the run status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     ApprovePlan,
@@ -39,7 +35,6 @@ impl Action {
     }
 }
 
-/// Statuses in which a background task is working on the run.
 pub fn is_working(status: RunStatus) -> bool {
     matches!(
         status,
@@ -66,7 +61,6 @@ pub fn allowed(action: Action, status: RunStatus) -> bool {
     }
 }
 
-/// Error unless `action` is valid in the run's status.
 pub fn check(action: Action, run: &Run) -> Result<()> {
     if !allowed(action, run.status) {
         bail!(
@@ -94,12 +88,9 @@ pub fn status_label(status: RunStatus) -> &'static str {
     }
 }
 
-/// What follows a finished review step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReviewNext {
-    /// Run this review pass next.
     Pass(u32),
-    /// Hand the change to the user; `cap_hit` when the last pass was not clean.
     Done { cap_hit: bool },
 }
 
@@ -118,7 +109,6 @@ pub fn review_next(completed_pass: u32, clean: bool, max_passes: u32) -> ReviewN
     ReviewNext::Pass(completed_pass + 1)
 }
 
-/// Max review passes: run > repo > global.
 pub fn effective_max_passes(global: &GlobalSettings, repo: &Repo, run: &Run) -> u32 {
     run.overrides
         .review_max_passes
@@ -135,7 +125,6 @@ fn role_override(o: &RoleModelOverrides, role: Role) -> Option<&RoleModel> {
     }
 }
 
-/// Model + thinking for a role: run > repo > global.
 pub fn effective_role_model(
     global: &GlobalSettings,
     repo: &Repo,
@@ -153,7 +142,6 @@ pub fn effective_role_model(
         })
 }
 
-/// Run title: explicit title, else the first non-empty prompt line (≤ 80 chars).
 pub fn run_title(title: Option<&str>, prompt: &str) -> String {
     if let Some(t) = title.map(str::trim).filter(|t| !t.is_empty()) {
         return t.to_owned();
@@ -170,8 +158,6 @@ pub fn run_title(title: Option<&str>, prompt: &str) -> String {
     format!("{}…", cut.trim_end())
 }
 
-/// Lowercase ASCII slug of `text`: alphanumerics kept, everything else collapsed to `-`,
-/// at most 40 chars, no leading/trailing `-`. Empty input → `run`.
 pub fn slugify(text: &str) -> String {
     let mut slug = String::new();
     for c in text.chars() {
@@ -193,15 +179,12 @@ pub fn slugify(text: &str) -> String {
     }
 }
 
-/// Branch name from a pattern with `{id}` and `{slug}` placeholders, validated against git's
-/// ref-name rules.
 pub fn branch_name(pattern: &str, id: &str, slug: &str) -> Result<String> {
     let name = pattern.trim().replace("{id}", id).replace("{slug}", slug);
     validate_branch_name(&name)?;
     Ok(name)
 }
 
-/// Patterns must contain `{id}` so every run gets its own branch.
 pub fn validate_branch_pattern(pattern: &str) -> Result<()> {
     if !pattern.contains("{id}") {
         bail!("branch pattern `{pattern}` must contain {{id}}");

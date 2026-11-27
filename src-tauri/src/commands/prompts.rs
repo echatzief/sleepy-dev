@@ -7,13 +7,11 @@ use crate::types::*;
 
 use super::{CmdResult, err};
 
-/// Built-in default system prompt for a role.
 #[tauri::command]
 pub async fn default_prompt(role: Role) -> CmdResult<String> {
     Ok(prompts::default_prompt(role).to_owned())
 }
 
-/// All versions for (role, scope, repo), newest first.
 #[tauri::command]
 pub async fn list_prompt_versions(
     state: State<'_, AppState>,
@@ -29,7 +27,6 @@ pub async fn list_prompt_versions(
     .map_err(err)
 }
 
-/// Save a new version (becomes active).
 #[tauri::command]
 pub async fn save_prompt(
     state: State<'_, AppState>,
@@ -44,7 +41,6 @@ pub async fn save_prompt(
         .map_err(err)
 }
 
-/// Deletes every repo-scoped version of a role's prompt so the repo inherits the global one again.
 #[tauri::command]
 pub async fn delete_repo_prompts(
     state: State<'_, AppState>,

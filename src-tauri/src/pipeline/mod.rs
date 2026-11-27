@@ -1,48 +1,6 @@
-//! Run orchestration.
-//!
-//! ```text
-//! create_run → Prepare (workspace, image, network) → Planner ─▶ AwaitingPlanReview
-//!   plan_feedback ─▶ Planner (new plan version)        edit_plan ─▶ user plan version
-//!   approve_plan  ─▶ Implementer → validation → Reviewer pass 1..N (fresh container each)
-//!                    pass is clean when it reports no `fixed`/`open` findings and validation passes;
-//!                    stop at first clean pass or at the pass cap ─▶ AwaitingChangeReview
-//!   reject_changes(implementer) ─▶ Implementer(feedback) → review loop (pass counter resets)
-//!   reject_changes(planner)     ─▶ Planner(feedback, diff, old plan) ─▶ AwaitingPlanReview
-//!   approve_changes ─▶ PrWriter ─▶ AwaitingPrApproval ─approve_pr▶ Push + create PR ─▶ Completed
-//!   any stage failure / cancel_stage ─▶ Failed ─retry_stage▶ same stage again
-//!   abandon_run (any non-terminal status) ─▶ Abandoned
-//! ```
-//!
-//! - Each run has at most one background task (`drive`) with its own `CancellationToken`; it runs
-//!   stages until the run waits for the user, completes or fails. User actions validate the run
-//!   status (`rules::check`) and start the next task.
-//! - Every stage is a row in `stages` with its inputs (`StageParams`), so it can be retried. Agent
-//!   stages start from a known commit (`stage.start_sha`); the host commits the implementer's and
-//!   reviewers' changes on success (`jobless-developer: <stage> (run <id>)`, `stage.end_sha`). The
-//!   planner and PR writer must not change code: their workspace changes are discarded. Retry =
-//!   reset to `start_sha` and re-run the stage (a failed Prepare reuses or recreates the workspace).
-//! - Agent stage lifecycle (`stage.rs`): wait for a container slot → record start sha → clear the
-//!   stage's expected artifacts → `PiAuth::prepare_stage_dir` → ensure image + run network →
-//!   start the agent (git metadata mounted read-only) → `prompt_and_wait` with live `stage-event`s
-//!   (non-delta events persisted) → validate artifacts (one fix-up prompt in the same session on
-//!   missing/invalid output, then fail) → validation → usage → remove container → auth writeback →
-//!   commit / discard → persist results (plan version, findings, PR text).
-//! - Agent containers share a global semaphore (`max_concurrent_containers`, resized on settings
-//!   save); validation runs inside the stage's container and so needs no extra slot.
-//! - Validation: configured commands (repo settings ∪ `.jobless-developer/config.toml`) run via
-//!   `exec` in the stage's container after pi settles; if none are configured, the implementer /
-//!   reviewer report the commands they ran in `validation-commands.json` (source `agent`).
-//!   Implementer failures are handed to review pass 1; a reviewer pass with failures is not clean.
-//! - The image is built at Prepare from the fresh checkout and recorded on the run; if it was
-//!   pruned meanwhile it is rebuilt from an export of the base commit, never from agent-written
-//!   files. `.jobless-developer/` (validation, network, prompts) is likewise read from a snapshot
-//!   taken at Prepare.
-//! - Cleanup: containers are removed when each stage ends, stage pi dirs (credential copies) after
-//!   writeback; the run network is torn down when the run completes, fails or is abandoned (and
-//!   recreated lazily); the workspace is deleted after the PR is opened, or on
-//!   `delete_run_workspace`. DB history and artifacts are kept.
-//! - Usage per stage from pi `get_session_stats`; `run-updated` on every run/stage change; macOS
-//!   notification when a run needs review (plan, changes, PR), fails, or its PR is opened.
+//! Planner and PR-writer workspace changes are discarded. A pruned agent image is rebuilt from
+//! an export of the base commit, never from agent-written files, and `.jobless-developer/` is
+//! always read from the snapshot taken at Prepare.
 
 pub mod artifacts;
 pub mod limiter;
@@ -69,17 +27,12 @@ use crate::types::*;
 use limiter::ContainerLimiter;
 use rules::{Action, ReviewNext};
 
-/// Receives UI-facing notifications (Tauri events + macOS notifications in the app).
 pub trait EventSink: Send + Sync + 'static {
-    /// `run-updated`
     fn run_updated(&self, run: &Run);
-    /// `stage-event`
     fn stage_event(&self, event: &StageEvent);
-    /// macOS notification.
     fn notify(&self, title: &str, body: &str);
 }
 
-/// The stage was cancelled by the user.
 #[derive(Debug)]
 pub struct Cancelled;
 
@@ -91,7 +44,6 @@ impl std::fmt::Display for Cancelled {
 
 impl std::error::Error for Cancelled {}
 
-/// One unit of pipeline work (becomes one stage row).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Step {
     Prepare,
@@ -152,7 +104,6 @@ impl Step {
         }
     }
 
-    /// Commit message label.
     fn label(&self) -> String {
         match self {
             Step::Reviewer(n) => format!("reviewer pass {n}"),
@@ -168,11 +119,8 @@ fn enum_label<T: serde::Serialize>(v: &T) -> String {
         .unwrap_or_default()
 }
 
-/// Where a background task starts.
 enum Start {
     Step(Step),
-    /// The last stage succeeded but the follow-up transition did not happen (failure between
-    /// stages); continue as if it had just finished.
     After(Step, Box<Stage>),
 }
 
@@ -182,7 +130,6 @@ struct ActiveRun {
     finished: CancellationToken,
 }
 
-/// Exclusive right to start a background task for a run; released on drop unless launched.
 struct Reservation {
     orch: Arc<Orchestrator>,
     run_id: RunId,
@@ -235,7 +182,6 @@ impl Orchestrator {
         }
     }
 
-    /// Apply a new `max_concurrent_containers`.
     pub fn set_container_capacity(&self, capacity: u32) {
         self.limiter.set_capacity(capacity);
     }
@@ -247,8 +193,6 @@ impl Orchestrator {
             .contains_key(run_id)
     }
 
-    /// In-progress assistant text/thinking of a running stage; for other stages it is empty, with
-    /// `seq` at the latest allocated event (all events of a finished stage are persisted by then).
     pub fn stage_partial(&self, stage_id: Id) -> StagePartial {
         let partials = self.partials.lock().unwrap_or_else(|e| e.into_inner());
         partials
@@ -260,9 +204,6 @@ impl Orchestrator {
             })
     }
 
-    // ---- user actions --------------------------------------------------------------------------
-
-    /// Create the run and start Prepare → Planner in the background.
     pub async fn create_run(self: &Arc<Self>, input: CreateRunInput) -> Result<Run> {
         let repo = self.db.get_repo(input.repo_id).await?;
         let prompt = input.prompt.trim();
@@ -500,7 +441,6 @@ impl Orchestrator {
         Ok(())
     }
 
-    /// Cancel anything running and mark the run abandoned. The workspace is kept.
     pub async fn abandon_run(&self, run_id: &str) -> Result<()> {
         let run = self.db.get_run(run_id).await?;
         rules::check(Action::Abandon, &run)?;
@@ -547,7 +487,6 @@ impl Orchestrator {
         Ok(())
     }
 
-    /// Structured diff of the run branch (incl. uncommitted changes) against the base commit.
     pub async fn get_diff(&self, run_id: &str) -> Result<Vec<FileDiff>> {
         let run = self.db.get_run(run_id).await?;
         let (Some(ws), Some(base)) = (&run.workspace_path, &run.base_sha) else {
@@ -560,8 +499,6 @@ impl Orchestrator {
         git::diff(ws, base).await
     }
 
-    /// Delete everything a run left on disk (workspace, run dir) and its Docker network; used
-    /// when its repo is deleted. The run must not be working.
     pub async fn purge_run_files(&self, run: &Run) -> Result<()> {
         if self.is_active(&run.id) {
             bail!("run {} is still working", run.id);
@@ -576,8 +513,6 @@ impl Orchestrator {
         }
         Ok(())
     }
-
-    // ---- background task management ------------------------------------------------------------
 
     fn reserve(self: &Arc<Self>, run_id: &str) -> Result<Reservation> {
         let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
@@ -615,7 +550,6 @@ impl Orchestrator {
         }
     }
 
-    /// Set the step's working status (so the UI reflects the action at once) and launch it.
     async fn begin(self: &Arc<Self>, reservation: Reservation, step: Step) -> Result<()> {
         let run = self
             .db
@@ -680,7 +614,6 @@ impl Orchestrator {
         }
     }
 
-    /// Record and execute one stage.
     async fn run_step(
         &self,
         run_id: &str,
@@ -777,7 +710,6 @@ impl Orchestrator {
         Ok(stage)
     }
 
-    /// Transition after a successful stage; `Some(step)` continues in this task.
     async fn after_success(
         &self,
         run_id: &str,
@@ -937,7 +869,6 @@ impl Orchestrator {
         self.teardown_network(run_id).await;
     }
 
-    /// Emit `run-updated` with the current row (bumping `updated_at`).
     async fn touch(&self, run_id: &str) {
         match self.db.update_run(run_id, RunPatch::default()).await {
             Ok(run) => self.sink.run_updated(&run),

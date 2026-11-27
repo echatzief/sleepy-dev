@@ -1,5 +1,4 @@
-//! Domain and IPC types shared by the backend modules and the Svelte UI.
-//! Every type here crosses the Tauri boundary; `src/lib/types.ts` mirrors it.
+//! Every type here crosses the Tauri boundary; keep `src/lib/types.ts` in sync.
 
 pub mod diff;
 pub mod event;
