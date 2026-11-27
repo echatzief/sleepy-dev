@@ -1,6 +1,3 @@
-//! Repository operations built on the `git` command builder, remote-URL handling and unified-diff
-//! parsing.
-
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -11,7 +8,6 @@ use crate::types::{BranchList, DiffHunk, DiffLine, DiffLineKind, FileChange, Fil
 
 use super::connection::{Git, GitAuth};
 
-/// Validate `path` is a git work tree; returns its top-level dir.
 pub async fn repo_root(path: &Path) -> Result<PathBuf> {
     if !path.is_dir() {
         bail!("{} is not a directory", path.display());
@@ -28,7 +24,6 @@ pub async fn repo_root(path: &Path) -> Result<PathBuf> {
     Ok(PathBuf::from(top))
 }
 
-/// URL of `remote` (usually `origin`) in a local repo, if configured.
 pub async fn remote_url(repo: &Path, remote: &str) -> Result<Option<String>> {
     let out = Git::new(repo)
         .args(["config", "--get", &format!("remote.{remote}.url")])
@@ -42,10 +37,6 @@ pub async fn remote_url(repo: &Path, remote: &str) -> Result<Option<String>> {
     }
 }
 
-/// Local branches plus the default branch (origin/HEAD, else current branch).
-///
-/// Default resolution: `refs/remotes/origin/HEAD` → `init.defaultBranch` (if that branch exists
-/// locally) → current branch → `main`/`master` (if present) → first branch → `main`.
 pub async fn branches(repo: &Path) -> Result<BranchList> {
     let listing = Git::new(repo)
         .args(["for-each-ref", "--format=%(refname:short)", "refs/heads"])
@@ -118,7 +109,6 @@ pub async fn branches(repo: &Path) -> Result<BranchList> {
     })
 }
 
-/// `git worktree add -b <branch> <workspace> <base_ref>`; returns base commit sha.
 pub async fn create_worktree(
     repo: &Path,
     workspace: &Path,
@@ -146,7 +136,6 @@ pub async fn create_worktree(
     Ok(sha)
 }
 
-/// `git worktree remove --force` + prune. The run branch is kept.
 pub async fn remove_worktree(repo: &Path, workspace: &Path) -> Result<()> {
     let removed = Git::new(repo)
         .arg("worktree")
@@ -176,12 +165,7 @@ pub async fn remove_worktree(repo: &Path, workspace: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Transport URL for a git network operation and the auth to attach to it.
-///
-/// SSH (`git@host:…`, `ssh://`) and `git://` remotes use their native transport over the user's
-/// SSH keys/agent; the host-account token is for the web API only and is never attached. HTTP(S)
-/// remotes use the token via `Authorization: Basic` when one is given, and are otherwise fetched
-/// anonymously.
+/// The host-account token is never attached to SSH/`git://` remotes (web API only).
 fn transport<'a>(url: &str, auth: Option<&'a GitAuth>) -> (String, Option<&'a GitAuth>) {
     match parse_remote_url(url) {
         Some(u) if matches!(u.scheme, RemoteScheme::Ssh | RemoteScheme::Git) => {
@@ -197,15 +181,11 @@ fn transport<'a>(url: &str, auth: Option<&'a GitAuth>) -> (String, Option<&'a Gi
     }
 }
 
-/// Whether `url` is an SSH/`git://` remote (cloned over the user's SSH keys rather than a token).
 pub fn is_ssh_like(url: &str) -> bool {
     parse_remote_url(url).is_some_and(|u| matches!(u.scheme, RemoteScheme::Ssh | RemoteScheme::Git))
 }
 
-/// Clone `url` into `workspace`, check out `base_ref`, create `branch`; returns base commit sha.
-///
-/// SSH-style URLs clone over SSH (the user's keys); HTTP(S) URLs use `auth`'s token. `origin` is
-/// always left pointing at the plain `url` as given.
+/// `origin` is always left pointing at the plain `url` as given.
 pub async fn clone_remote(
     url: &str,
     auth: Option<&GitAuth>,
@@ -249,7 +229,6 @@ pub async fn clone_remote(
     Ok(sha)
 }
 
-/// `git ls-remote --symref` default branch and branch names of a remote URL.
 pub async fn remote_branches(url: &str, auth: Option<&GitAuth>) -> Result<BranchList> {
     let (fetch_url, auth) = transport(url, auth);
     let out = Git::new(&std::env::temp_dir())
@@ -300,7 +279,6 @@ fn parse_ls_remote(out: &str) -> (Option<String>, Vec<String>) {
     (default, branches)
 }
 
-/// Git common dir of a worktree (absolute). Equal to `<workspace>/.git` for clones.
 pub async fn common_dir(workspace: &Path) -> Result<PathBuf> {
     let out = Git::new(workspace)
         .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
@@ -318,7 +296,6 @@ pub async fn head_sha(workspace: &Path) -> Result<String> {
         .to_string())
 }
 
-/// Stage everything and commit as jobless-developer. Returns the new sha, or `None` if clean.
 pub async fn commit_all(workspace: &Path, message: &str) -> Result<Option<String>> {
     Git::new(workspace)
         .args(["add", "-A"])
@@ -354,7 +331,6 @@ pub async fn commit_all(workspace: &Path, message: &str) -> Result<Option<String
     head_sha(workspace).await.map(Some)
 }
 
-/// `reset --hard <sha>` + `clean -fd` (used by stage retry).
 pub async fn reset_hard(workspace: &Path, sha: &str) -> Result<()> {
     Git::new(workspace)
         .args(["reset", "-q", "--hard", sha])
@@ -369,19 +345,11 @@ pub async fn reset_hard(workspace: &Path, sha: &str) -> Result<()> {
     Ok(())
 }
 
-/// Structured diff `base_sha..HEAD` including uncommitted changes.
-///
-/// Compares `base_sha` to the working tree: committed, staged, unstaged and untracked
-/// (non-ignored) files. See [`diff_text`].
 pub async fn diff(workspace: &Path, base_sha: &str) -> Result<Vec<FileDiff>> {
     Ok(parse_unified_diff(&diff_text(workspace, base_sha).await?))
 }
 
-/// Plain unified diff `base_sha..HEAD` (for agent prompts).
-///
-/// Compares `base_sha` to the working tree including uncommitted and untracked (non-ignored)
-/// files. Implementation: copy the worktree's index to a temp file, `git add -A` into that copy
-/// (`GIT_INDEX_FILE`), then `git diff --cached <base_sha>`; the real index is never touched.
+/// Diffs via a temp copy of the index (`GIT_INDEX_FILE`); the real index is never touched.
 pub async fn diff_text(workspace: &Path, base_sha: &str) -> Result<String> {
     let index = Git::new(workspace)
         .args(["rev-parse", "--path-format=absolute", "--git-path", "index"])
@@ -420,8 +388,6 @@ pub async fn diff_text(workspace: &Path, base_sha: &str) -> Result<String> {
         .with_context(|| format!("diffing working tree against {base_sha}"))
 }
 
-/// Push `branch` to `remote_url`. SSH remotes push over the user's SSH keys; HTTP(S) remotes use
-/// `auth`'s token.
 pub async fn push(workspace: &Path, remote_url: &str, branch: &str, auth: &GitAuth) -> Result<()> {
     let (url, auth) = transport(remote_url, Some(auth));
     let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
@@ -491,19 +457,14 @@ impl Drop for TempIndex {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Remote URLs
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteScheme {
     Http,
     Https,
-    /// `ssh://` and scp-like `user@host:path`.
     Ssh,
     Git,
 }
 
-/// A parsed remote URL. `host` is lowercase; `path` has no leading/trailing `/` and no `.git`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteUrl {
     pub scheme: RemoteScheme,
@@ -513,7 +474,6 @@ pub struct RemoteUrl {
 }
 
 impl RemoteUrl {
-    /// Port with the scheme default folded to `None` (http 80 / https 443).
     pub fn effective_web_port(&self) -> Option<u16> {
         match (self.scheme, self.port) {
             (RemoteScheme::Https, Some(443)) | (RemoteScheme::Http, Some(80)) => None,
@@ -522,8 +482,6 @@ impl RemoteUrl {
     }
 }
 
-/// Parse `https://`, `http://`, `ssh://`, `git://` and scp-like (`git@host:path`) remote URLs.
-/// Local paths and `file://` URLs → `None`.
 pub fn parse_remote_url(url: &str) -> Option<RemoteUrl> {
     let url = url.trim();
     let (scheme, authority, path) = if let Some((scheme, rest)) = url.split_once("://") {
@@ -584,9 +542,6 @@ fn split_host_port(s: &str, allow_port: bool) -> Option<(&str, Option<u16>)> {
     }
 }
 
-/// HTTPS form of a remote URL: `git@host:path(.git)` / `ssh://git@host[:port]/path` /
-/// `git://host/path` → `https://host/path.git` (SSH ports dropped). HTTP(S) URLs keep scheme and
-/// port but lose any userinfo.
 pub fn https_remote_url(url: &str) -> Result<String> {
     let parsed = parse_remote_url(url).ok_or_else(|| anyhow!("unsupported remote URL: {url}"))?;
     if parsed.path.is_empty() {
@@ -618,18 +573,9 @@ pub fn https_remote_url(url: &str) -> Result<String> {
     })
 }
 
-// ---------------------------------------------------------------------------------------------
-// Unified diff parsing
-
-/// Parse `git diff` unified output into structured file diffs.
-///
-/// Expects `git diff --no-color --no-ext-diff [-M]` output with `a/`/`b/` prefixes; handles
-/// added/deleted/renamed/copied/mode-only/binary files, C-quoted paths, hunk headers with omitted
-/// counts and `\ No newline at end of file` markers (which are dropped).
 pub fn parse_unified_diff(text: &str) -> Vec<FileDiff> {
     let mut files = Vec::new();
     let mut cur: Option<FileBuilder> = None;
-    // Remaining old/new line counts of the current hunk.
     let (mut old_rem, mut new_rem) = (0u32, 0u32);
     let (mut old_no, mut new_no) = (0u32, 0u32);
 
@@ -705,7 +651,6 @@ pub fn parse_unified_diff(text: &str) -> Vec<FileDiff> {
     files
 }
 
-/// Handles a line outside a hunk. Returns whether it was recognized.
 fn handle_header(
     line: &str,
     cur: &mut Option<FileBuilder>,
@@ -784,7 +729,6 @@ struct FileBuilder {
     header_new: Option<String>,
     old_path: Option<String>,
     new_path: Option<String>,
-    /// `None` inside = `/dev/null`.
     minus: Option<Option<String>>,
     plus: Option<Option<String>>,
     change: Option<FileChange>,
@@ -824,7 +768,6 @@ impl FileBuilder {
     }
 }
 
-/// `--- a/path` / `+++ b/path` side; `/dev/null` → `None`.
 fn strip_side(raw: &str, prefix: &str) -> Option<String> {
     // Git appends a tab after paths containing spaces in some versions.
     let raw = raw.strip_suffix('\t').unwrap_or(raw);
@@ -886,7 +829,6 @@ fn parse_git_header_paths(rest: &str) -> (Option<String>, Option<String>) {
     }
 }
 
-/// `@@ -a[,b] +c[,d] @@` → (a, b, c, d).
 fn parse_hunk_header(line: &str) -> Option<(u32, u32, u32, u32)> {
     let rest = line.strip_prefix("@@ -")?;
     let (ranges, _) = rest.split_once(" @@")?;
@@ -902,7 +844,6 @@ fn parse_hunk_header(line: &str) -> Option<(u32, u32, u32, u32)> {
     Some((os, oc, ns, nc))
 }
 
-/// Unquote a git C-style quoted path (`"a/t\303\251st\tx"`); unquoted input is returned as is.
 #[allow(clippy::collapsible_if)]
 fn unquote(s: &str) -> String {
     if s.len() >= 2 && s.starts_with('"') && s.ends_with('"') {
@@ -915,7 +856,6 @@ fn unquote(s: &str) -> String {
     s.to_string()
 }
 
-/// Parse a leading quoted string; returns the value and the remainder after the closing quote.
 fn take_quoted(s: &str) -> Option<(String, &str)> {
     let bytes = s.as_bytes();
     if bytes.first() != Some(&b'"') {

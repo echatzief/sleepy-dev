@@ -16,12 +16,10 @@ pub enum RunStatus {
     AwaitingPrApproval,
     Pushing,
     Completed,
-    /// A stage failed or was cancelled; `retry_stage` resumes it.
     Failed,
     Abandoned,
 }
 
-/// Per-run overrides chosen on the new-run screen.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunOverrides {
@@ -56,7 +54,6 @@ pub struct Usage {
     pub output: u64,
     pub cache_read: u64,
     pub cache_write: u64,
-    /// USD as reported by pi.
     pub cost: f64,
 }
 
@@ -74,14 +71,12 @@ pub struct Run {
     pub branch: String,
     pub workspace_path: Option<String>,
     pub overrides: RunOverrides,
-    /// 1-based review pass currently running or last run.
     pub review_pass: u32,
     pub pr_title: Option<String>,
     pub pr_body: Option<String>,
     pub pr_draft: bool,
     pub pr_url: Option<String>,
     pub error: Option<String>,
-    /// Summed over all stages.
     pub usage: Usage,
     pub created_at: String,
     pub updated_at: String,

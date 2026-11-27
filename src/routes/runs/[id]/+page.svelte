@@ -21,7 +21,6 @@
   let pinnedStage = $state<Id | null>(null);
   let lastStatus: RunStatus | null = null;
 
-  /** Live run from the global list (updated by `run-updated`), else the loaded detail. */
   const run = $derived(runs.list.find((r) => r.id === runId) ?? detail?.run ?? null);
   const stages = $derived(detail ? [...detail.stages].sort((a, b) => a.id - b.id) : []);
   const stage = $derived(stages.find((s) => s.id === pinnedStage) ?? stages[stages.length - 1] ?? null);

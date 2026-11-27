@@ -5,7 +5,6 @@ use crate::db::{Database, enc, now, prompt_row};
 use crate::types::*;
 
 impl Database {
-    /// Newest first.
     pub async fn list_prompt_versions(
         &self,
         role: Role,
@@ -53,7 +52,6 @@ impl Database {
         .await
     }
 
-    /// Content of the active (latest) version, if any.
     pub async fn latest_prompt(
         &self,
         role: Role,
@@ -71,7 +69,6 @@ impl Database {
         .await
     }
 
-    /// Deletes every version of (role, scope, repo). Returns the number of deleted versions.
     pub async fn delete_prompts(
         &self,
         role: Role,

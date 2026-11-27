@@ -1,7 +1,6 @@
 import type { RunStatus, Stage, StageKind, Usage } from "./types";
 import { clock } from "./clock.svelte";
 
-/** Relative time like `5m ago`; reactive via the shared clock. */
 export function ago(iso: string | null | undefined): string {
   if (!iso) return "";
   const t = Date.parse(iso);
@@ -63,7 +62,6 @@ export function duration(ms: number): string {
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
-/** Elapsed stage time; live while running. */
 export function stageDuration(stage: Stage): string {
   if (!stage.startedAt) return "";
   const start = Date.parse(stage.startedAt);

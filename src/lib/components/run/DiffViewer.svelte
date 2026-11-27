@@ -59,7 +59,6 @@
     return l.newNo !== null ? { side: "new", line: l.newNo } : null;
   }
 
-  // Comment editor: `index` null = new comment.
   let editing = $state<{ file: string; side: DiffSide; line: number; index: number | null; body: string } | null>(null);
 
   function openNew(file: string, l: DiffLine) {

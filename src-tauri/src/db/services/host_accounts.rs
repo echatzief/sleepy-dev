@@ -24,7 +24,6 @@ impl Database {
         .await
     }
 
-    /// Insert when `account.id` is 0, else update. Returns the stored account.
     pub async fn upsert_host_account(&self, account: HostAccount) -> Result<HostAccount> {
         self.call(move |c| {
             let id = if account.id == 0 {

@@ -17,7 +17,6 @@ pub async fn list_repos(state: State<'_, AppState>) -> CmdResult<Vec<Repo>> {
     state.db.list_repos().await.map_err(err)
 }
 
-/// Local: must be a git work tree (else error). Remote: needs a matching host account.
 #[tauri::command]
 pub async fn add_repo(state: State<'_, AppState>, input: AddRepoInput) -> CmdResult<Repo> {
     state.add_repo(input).await.map_err(err)
@@ -32,8 +31,6 @@ pub async fn update_repo_settings(
     state.update_repo_settings(id, settings).await.map_err(err)
 }
 
-/// Remote repos need an account matching the remote URL; local repos may have none (a chosen one
-/// must match the remote URL when there is one).
 #[tauri::command]
 pub async fn update_repo_host_account(
     state: State<'_, AppState>,
@@ -229,8 +226,6 @@ impl AppState {
         self.db.update_repo_host_account(id, host_account_id).await
     }
 
-    /// Refuses while any of the repo's runs is in progress; otherwise removes the runs' workspaces,
-    /// run dirs and networks, then the repo with its runs and prompts.
     pub async fn delete_repo(&self, id: Id) -> Result<()> {
         self.db.get_repo(id).await?;
         let runs = self.db.runs_for_repo(id).await?;

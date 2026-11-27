@@ -5,10 +5,8 @@ use anyhow::{Context, Result, bail};
 use crate::runtime::Runtime;
 use crate::types::DockerStatus;
 
-/// Docker runtime connected on first use. Until a connection succeeds every `get` retries, so the
-/// app keeps working (and reports the problem) while Docker Desktop is stopped. The first
-/// successful connection removes containers/networks orphaned by a previous app session; it runs
-/// under the slot lock, so no stage can start a container before the cleanup finished.
+/// The orphan cleanup on first connection runs under the slot lock, so no stage can start a
+/// container before it finished.
 pub struct LazyRuntime {
     data_dir: PathBuf,
     slot: tokio::sync::Mutex<Option<Runtime>>,

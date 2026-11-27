@@ -1,9 +1,5 @@
-//! pi RPC client over an attached container's stdio (JSONL, LF framing; see pi docs `rpc.md`).
-//!
-//! A background task demultiplexes the Docker attach stream: stdout bytes are split into records on
-//! LF only (a preceding CR is stripped; Unicode line separators are *not* record boundaries) and
-//! parsed as JSON; stderr is split into lines. Records are queued unbounded so pi never stalls on a
-//! full pipe, and are consumed by whichever `PiSession` call is active.
+//! stdout records are split on LF only (Unicode line separators are not boundaries) and queued
+//! unbounded so pi never stalls on a full pipe.
 
 use std::collections::VecDeque;
 use std::pin::Pin;
@@ -20,34 +16,27 @@ use tokio_util::sync::CancellationToken;
 
 use crate::types::{StageEventBody, Usage};
 
-/// Max tool output carried in a `ToolEnd` event.
 const TOOL_OUTPUT_LIMIT: usize = 8 * 1024;
-/// Stderr lines kept for error reports.
 const STDERR_TAIL: usize = 20;
-/// How long to wait for pi to settle after `abort`.
 const ABORT_SETTLE_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub type AttachOutput =
     Pin<Box<dyn Stream<Item = Result<LogOutput, bollard::errors::Error>> + Send>>;
 pub type AttachInput = Pin<Box<dyn AsyncWrite + Send>>;
 
-/// One item produced by the reader task.
 #[derive(Debug)]
 enum Record {
     Json(Value),
     Stderr(String),
-    /// stdout closed (container exited or the attach stream broke).
     Closed(String),
 }
 
 pub struct PiSession {
     stdin: Option<AttachInput>,
     records: mpsc::UnboundedReceiver<Record>,
-    /// Records received while waiting for a command response; replayed by `prompt_and_wait`.
     backlog: VecDeque<Record>,
     next_id: u64,
     stderr_tail: Arc<Mutex<VecDeque<String>>>,
-    /// Container exit code, when the owner wires up a wait task.
     exit: Option<oneshot::Receiver<i64>>,
     exit_code: Option<i64>,
     closed: Option<String>,
@@ -57,14 +46,11 @@ pub struct PiSession {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Settled {
     Completed,
-    /// pi reported `agent_settled { aborted: true }`.
     Aborted,
-    /// `cancel` fired; `abort` was sent and pi settled.
     Cancelled,
 }
 
 impl PiSession {
-    /// Wrap an attached container's stdio. `exit` optionally resolves to the container exit code.
     pub fn new(
         input: AttachInput,
         output: AttachOutput,
@@ -86,10 +72,6 @@ impl PiSession {
         }
     }
 
-    /// Send `prompt` and consume events until `agent_settled`.
-    /// `on_event` receives condensed events (`StageEventBody`), including live-only deltas and
-    /// pi stderr lines as `Log`. On `cancel`, sends `abort` and returns `Settled::Cancelled`.
-    /// Errors if the container exits or stdout closes before settling.
     pub async fn prompt_and_wait(
         &mut self,
         message: &str,
@@ -174,7 +156,6 @@ impl PiSession {
         }
     }
 
-    /// `get_session_stats` → tokens and cost.
     pub async fn session_stats(&mut self) -> Result<Usage> {
         let data = self.request(json!({ "type": "get_session_stats" })).await?;
         let tokens = data.get("tokens").cloned().unwrap_or(Value::Null);
@@ -188,7 +169,6 @@ impl PiSession {
         })
     }
 
-    /// `get_last_assistant_text`.
     pub async fn last_assistant_text(&mut self) -> Result<Option<String>> {
         let data = self
             .request(json!({ "type": "get_last_assistant_text" }))
@@ -196,7 +176,6 @@ impl PiSession {
         Ok(data.get("text").and_then(Value::as_str).map(str::to_owned))
     }
 
-    /// Send any RPC command (an `id` is assigned) and return the response `data` (`null` if absent).
     /// Events received meanwhile are kept for the next `prompt_and_wait`.
     pub async fn request(&mut self, mut command: Value) -> Result<Value> {
         let kind = command
@@ -238,7 +217,6 @@ impl PiSession {
         }
     }
 
-    /// Close stdin and wait up to 10s for pi to exit.
     pub async fn shutdown(mut self) -> Result<()> {
         if let Some(mut stdin) = self.stdin.take() {
             let _ = stdin.shutdown().await;
@@ -264,7 +242,6 @@ impl PiSession {
         Ok(())
     }
 
-    /// Last stderr lines (most recent last).
     pub fn stderr_tail(&self) -> Vec<String> {
         self.stderr_tail
             .lock()
@@ -287,7 +264,6 @@ impl PiSession {
         Ok(id)
     }
 
-    /// Send `abort` and keep dispatching events until pi settles (or `ABORT_SETTLE_TIMEOUT`).
     async fn abort_and_settle(&mut self, on_event: &mut (dyn FnMut(StageEventBody) + Send)) {
         let abort_id = match self.send(json!({ "type": "abort" })).await {
             Ok(id) => id,
@@ -422,7 +398,6 @@ async fn read_loop(
     let _ = tx.send(Record::Closed(reason));
 }
 
-/// Split complete LF-terminated records off `buf`, stripping one trailing CR from each.
 fn drain_lines(buf: &mut Vec<u8>) -> Vec<Vec<u8>> {
     let mut lines = Vec::new();
     let mut start = 0;
@@ -490,7 +465,6 @@ fn log(level: &str, message: String) -> Option<StageEventBody> {
     })
 }
 
-/// Condense one pi session event; `None` for events the live log does not show.
 fn map_event(v: &Value) -> Option<StageEventBody> {
     let s = |k: &str| {
         v.get(k)
@@ -578,7 +552,6 @@ fn map_event(v: &Value) -> Option<StageEventBody> {
     }
 }
 
-/// Join the `text` blocks of a content value (string or block array).
 fn content_text(content: &Value, sep: &str) -> String {
     match content {
         Value::String(s) => s.clone(),

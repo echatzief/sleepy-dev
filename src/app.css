@@ -188,7 +188,6 @@ input[type="radio"] {
   margin: 0;
 }
 
-/* layout helpers */
 .row {
   display: flex;
   align-items: center;

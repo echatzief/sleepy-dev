@@ -2,7 +2,6 @@ use rusqlite::Row;
 
 use crate::types::*;
 
-/// New validation result.
 #[derive(Debug, Clone)]
 pub struct NewValidation {
     pub command: String,

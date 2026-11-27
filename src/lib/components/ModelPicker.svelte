@@ -22,7 +22,6 @@
 
   const info = $derived(modelInfo(value?.model));
   const known = $derived(!!info);
-  /** Non-reasoning models only support `off`; unknown models get every level. */
   const levels = $derived(info && !info.reasoning ? (["off"] as ThinkingLevel[]) : LEVELS);
 
   function setModel(model: string) {

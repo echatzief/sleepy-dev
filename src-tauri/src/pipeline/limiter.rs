@@ -1,6 +1,3 @@
-//! Global container cap: a `tokio::sync::Semaphore` whose size follows
-//! `GlobalSettings::max_concurrent_containers` (resizable at runtime).
-
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -19,7 +16,6 @@ impl ContainerLimiter {
         }
     }
 
-    /// Wait for a container slot.
     pub async fn acquire(&self) -> OwnedSemaphorePermit {
         self.semaphore
             .clone()
@@ -28,7 +24,6 @@ impl ContainerLimiter {
             .expect("container semaphore is never closed")
     }
 
-    /// Grow immediately; shrink as running containers release their slots.
     pub fn set_capacity(&self, capacity: u32) {
         let capacity = capacity.max(1);
         let mut current = self.capacity.lock().unwrap_or_else(|e| e.into_inner());

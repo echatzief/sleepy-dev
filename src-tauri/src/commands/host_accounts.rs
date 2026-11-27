@@ -15,7 +15,6 @@ pub async fn list_host_accounts(state: State<'_, AppState>) -> CmdResult<Vec<Hos
     state.db.list_host_accounts().await.map_err(err)
 }
 
-/// Create/update; verifies the token against the host API before saving.
 #[tauri::command]
 pub async fn save_host_account(
     state: State<'_, AppState>,

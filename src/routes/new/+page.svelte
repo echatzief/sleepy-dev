@@ -35,7 +35,6 @@
     void loadModels();
   });
 
-  // Preselect the repo from ?repo= or the only/first repo.
   $effect(() => {
     if (repoId !== null || repos.list.length === 0) return;
     const fromQuery = Number(page.url.searchParams.get("repo"));

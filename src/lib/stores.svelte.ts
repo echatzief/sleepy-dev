@@ -1,5 +1,3 @@
-// Global app state, kept live from backend events.
-
 import { api, onRunUpdated, onStageEvent } from "./api";
 import type {
   DockerStatus,
@@ -20,7 +18,6 @@ export const hosts = $state({ list: [] as HostAccount[], loaded: false });
 export const models = $state({ list: [] as ModelInfo[], loaded: false, loading: false, error: null as string | null });
 export const settings = $state({ value: null as GlobalSettings | null });
 
-/** Unsent review comments per run, kept across navigation. */
 export const draftComments = $state<Record<RunId, LineComment[]>>({});
 
 type Listener<T> = (value: T) => void;
@@ -65,7 +62,6 @@ export async function loadSettings() {
   settings.value = await api.getSettings();
 }
 
-/** Loads the model list once (cached in the DB); `refresh` asks pi again. */
 export async function loadModels(refresh = false) {
   if (models.loading || (models.loaded && !refresh)) return;
   models.loading = true;
@@ -93,7 +89,7 @@ export async function checkDocker() {
 
 let initialized = false;
 
-/** Wires event listeners and loads the initial state. Call once from the root layout. */
+/** Call once from the root layout. */
 export async function initApp() {
   if (initialized) return;
   initialized = true;

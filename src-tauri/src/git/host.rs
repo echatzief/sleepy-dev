@@ -1,5 +1,3 @@
-//! GitHub / GitLab REST (cloud and self-hosted).
-
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -21,8 +19,6 @@ static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
         .expect("building HTTP client")
 });
 
-/// Default REST base for a host kind + web base URL.
-/// github.com → https://api.github.com; GHE → <base>/api/v3; GitLab → <base>/api/v4.
 pub fn default_api_url(kind: HostKind, base_url: &str) -> String {
     let base = base_url.trim().trim_end_matches('/');
     match kind {
@@ -39,7 +35,6 @@ pub fn default_api_url(kind: HostKind, base_url: &str) -> String {
     }
 }
 
-/// Verify the token; returns the authenticated username.
 pub async fn verify(kind: HostKind, api_url: &str, token: &str) -> Result<String> {
     let url = api(api_url, "/user")?;
     let user = send(kind, token, Method::GET, url, None)
@@ -56,7 +51,6 @@ pub async fn verify(kind: HostKind, api_url: &str, token: &str) -> Result<String
         .ok_or_else(|| anyhow!("verifying token: response from {api_url}/user has no `{field}`"))
 }
 
-/// `owner/name` (GitHub) or full namespace path (GitLab) from an HTTPS or SSH remote URL.
 pub fn repo_path_from_url(remote_url: &str) -> Result<String> {
     let parsed = parse_remote_url(remote_url)
         .ok_or_else(|| anyhow!("unsupported remote URL: {remote_url}"))?;
@@ -66,7 +60,6 @@ pub fn repo_path_from_url(remote_url: &str) -> Result<String> {
     Ok(parsed.path)
 }
 
-/// Whether `remote_url` belongs to `account`'s host.
 pub fn matches_account(account: &HostAccount, remote_url: &str) -> bool {
     let (Some(base), Some(remote)) = (
         parse_remote_url(&account.base_url),
@@ -85,7 +78,6 @@ pub fn matches_account(account: &HostAccount, remote_url: &str) -> bool {
     }
 }
 
-/// Username to use for HTTPS git auth with a token (`x-access-token` for GitHub, `oauth2` for GitLab).
 pub fn git_username(kind: HostKind) -> &'static str {
     match kind {
         HostKind::Github => "x-access-token",
@@ -93,8 +85,6 @@ pub fn git_username(kind: HostKind) -> &'static str {
     }
 }
 
-/// Open a PR (GitHub) / MR (GitLab). Draft: GitHub `draft: true`, GitLab `Draft: ` title prefix.
-/// Returns the web URL.
 #[allow(clippy::too_many_arguments)]
 pub async fn create_pull_request(
     account: &HostAccount,
@@ -117,8 +107,6 @@ pub async fn create_pull_request(
     }
 }
 
-/// Repo path relative to the account's base URL (self-hosted instances may live under a sub-path,
-/// which appears in HTTPS remote paths).
 fn account_repo_path(account: &HostAccount, remote_url: &str) -> Result<String> {
     let path = repo_path_from_url(remote_url)?;
     let base_path = parse_remote_url(&account.base_url)
@@ -243,7 +231,6 @@ fn api(api_url: &str, path: &str) -> Result<Url> {
     Url::parse(&raw).with_context(|| format!("invalid API URL {raw}"))
 }
 
-/// Percent-encode everything except RFC 3986 unreserved characters (GitLab project IDs).
 fn encode_component(s: &str) -> String {
     let mut out = String::with_capacity(s.len() * 3);
     for b in s.bytes() {
@@ -256,7 +243,6 @@ fn encode_component(s: &str) -> String {
     out
 }
 
-/// Non-success API response.
 struct ApiError {
     status: StatusCode,
     url: Url,
@@ -292,7 +278,6 @@ fn authorize(req: RequestBuilder, kind: HostKind, token: &str) -> RequestBuilder
     }
 }
 
-/// Outer error: transport / invalid JSON. Inner error: non-2xx response.
 async fn send(
     kind: HostKind,
     token: &str,
@@ -329,7 +314,6 @@ async fn send(
     Ok(Ok(value))
 }
 
-/// Human-readable message from a GitHub/GitLab error body.
 fn api_error_message(body: &str) -> String {
     let Ok(value) = serde_json::from_str::<Value>(body) else {
         let trimmed = body.trim();

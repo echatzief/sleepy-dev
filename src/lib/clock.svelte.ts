@@ -1,4 +1,3 @@
-/** Shared ticking clock so relative times and live durations re-render. */
 export const clock = $state({ now: Date.now() });
 
 let started = false;

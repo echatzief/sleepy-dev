@@ -1,14 +1,3 @@
-//! Repo-committed configuration under `.jobless-developer/` in the run workspace:
-//! - `config.toml`:
-//!   ```toml
-//!   [validation]
-//!   commands = ["cargo test", "cargo clippy -- -D warnings"]
-//!   [network]
-//!   allow = ["proxy.golang.org"]
-//!   ```
-//! - `prompts/<role>.md` (`planner`, `implementer`, `reviewer`, `pr_writer`): overrides the stored
-//!   global/repo system prompt for that role (a per-run override still wins).
-
 use std::io::ErrorKind;
 use std::path::Path;
 
@@ -61,7 +50,6 @@ fn parse(text: &str) -> Result<RepoConfig, toml::de::Error> {
     })
 }
 
-/// Missing file → default. Invalid TOML → error naming the file.
 pub fn load(workspace: &Path) -> Result<RepoConfig> {
     let path = workspace.join(DIR).join("config.toml");
     let text = match std::fs::read_to_string(&path) {
@@ -72,7 +60,6 @@ pub fn load(workspace: &Path) -> Result<RepoConfig> {
     parse(&text).with_context(|| format!("invalid TOML in {}", path.display()))
 }
 
-/// Contents of `.jobless-developer/prompts/<role>.md`, if present and non-empty.
 pub fn prompt_override(workspace: &Path, role: Role) -> Result<Option<String>> {
     let path = workspace
         .join(DIR)

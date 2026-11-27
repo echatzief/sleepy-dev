@@ -1,25 +1,15 @@
-//! Per-run egress proxy (allowlist) on an internal Docker network.
-//!
-//! The proxy is tinyproxy (`jobless-developer/proxy:<hash>`, built from `assets/`) with
-//! `FilterDefaultDeny Yes`: only hosts in the run's allowlist (exact host or any subdomain) are
-//! reachable, HTTPS only via CONNECT to port 443. The filter file is generated per run and uploaded
-//! into the proxy container before it starts; the container carries the allowlist hash in a label
-//! so `Runtime::ensure_run_network` recreates it when the allowlist changes.
+//! Default-deny tinyproxy. The allowlist hash label on the proxy container makes
+//! `Runtime::ensure_run_network` recreate it when the allowlist changes.
 
 use super::image::short_hash;
 
-/// Port tinyproxy listens on.
 pub const PROXY_PORT: u16 = 8888;
-/// Label holding the allowlist hash on proxy containers.
 pub const LABEL_ALLOWLIST: &str = "dev.jobless-developer.allowlist";
-/// Path of the filter file inside the proxy container.
 pub const FILTER_PATH: &str = "etc/tinyproxy/filter";
 
 #[derive(Debug, Clone)]
 pub struct RunNetwork {
-    /// Docker network name, `jd-run-<run id>`.
     pub network: String,
-    /// Value for HTTP_PROXY/HTTPS_PROXY inside agent containers, e.g. `http://jd-proxy-<id>:8888`.
     pub proxy_url: String,
 }
 
@@ -40,8 +30,6 @@ pub fn proxy_name(run_id: &str) -> String {
     format!("jd-proxy-{run_id}")
 }
 
-/// Normalize allowlist entries: lowercase, strip scheme/port/path and a leading `*.`/`.`; drop
-/// entries that are not plain host names. Sorted and deduplicated.
 pub fn normalize_allowlist(allowlist: &[String]) -> Vec<String> {
     let mut hosts: Vec<String> = allowlist
         .iter()
@@ -79,7 +67,6 @@ pub fn normalize_allowlist(allowlist: &[String]) -> Vec<String> {
     hosts
 }
 
-/// tinyproxy filter file: one anchored extended regex per host, matching the host and its subdomains.
 pub fn filter_file(hosts: &[String]) -> String {
     hosts
         .iter()
