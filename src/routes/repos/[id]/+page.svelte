@@ -153,7 +153,7 @@
                 oninput={(e) => draft && (draft.branchPattern = e.currentTarget.value || null)}
                 placeholder={settings.value?.branchPattern ?? "inherit"}
               />
-              <span class="hint">Empty = global. Placeholders <code>{"{id}"}</code>, <code>{"{slug}"}</code></span>
+              <span class="hint">Empty = global. Placeholders <code>{"{type}"}</code>, <code>{"{slug}"}</code>, <code>{"{id}"}</code></span>
             </label>
             <label class="field">
               <span class="label">Review max passes</span>

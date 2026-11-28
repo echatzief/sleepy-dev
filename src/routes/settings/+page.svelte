@@ -89,7 +89,7 @@
             <label class="field">
               <span class="label">Branch pattern</span>
               <input type="text" class="mono" bind:value={draft.branchPattern} />
-              <span class="hint">Placeholders <code>{"{id}"}</code> and <code>{"{slug}"}</code></span>
+              <span class="hint">Placeholders <code>{"{type}"}</code>, <code>{"{slug}"}</code>, <code>{"{id}"}</code></span>
             </label>
           </div>
         </section>
