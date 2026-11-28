@@ -48,6 +48,6 @@ pub fn default_settings() -> GlobalSettings {
         ]
         .map(String::from)
         .to_vec(),
-        branch_pattern: "jobless-developer/{id}-{slug}".into(),
+        branch_pattern: "{type}/{slug}".into(),
     }
 }
