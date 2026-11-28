@@ -7,8 +7,31 @@ use tokio::process::Command;
 
 use super::{RemoteScheme, parse_remote_url};
 
+/// Fallback commit identity, used only when the host git config has no
+/// `user.name` / `user.email` set.
 pub const AUTHOR_NAME: &str = "jobless-developer";
 pub const AUTHOR_EMAIL: &str = "jobless-developer@localhost";
+
+/// Resolves the commit identity from the host git config, falling back to the
+/// built-in defaults when `user.name` / `user.email` are unset.
+pub(super) async fn resolve_identity(workspace: &Path) -> (String, String) {
+    async fn cfg(workspace: &Path, key: &str) -> Option<String> {
+        let out = Git::new(workspace)
+            .args(["config", "--get", key])
+            .run_status()
+            .await
+            .ok()?;
+        let value = out.stdout.trim().to_owned();
+        (out.success() && !value.is_empty()).then_some(value)
+    }
+    let name = cfg(workspace, "user.name")
+        .await
+        .unwrap_or_else(|| AUTHOR_NAME.to_owned());
+    let email = cfg(workspace, "user.email")
+        .await
+        .unwrap_or_else(|| AUTHOR_EMAIL.to_owned());
+    (name, email)
+}
 
 /// HTTPS credentials for a remote. Never written to disk or git config; passed per command.
 #[derive(Debug, Clone)]
@@ -118,20 +141,20 @@ impl Git {
         self
     }
 
-    pub(super) fn identity(mut self) -> Self {
+    pub(super) fn identity(mut self, name: &str, email: &str) -> Self {
         for (k, v) in [
-            ("GIT_AUTHOR_NAME", AUTHOR_NAME),
-            ("GIT_AUTHOR_EMAIL", AUTHOR_EMAIL),
-            ("GIT_COMMITTER_NAME", AUTHOR_NAME),
-            ("GIT_COMMITTER_EMAIL", AUTHOR_EMAIL),
+            ("GIT_AUTHOR_NAME", name),
+            ("GIT_AUTHOR_EMAIL", email),
+            ("GIT_COMMITTER_NAME", name),
+            ("GIT_COMMITTER_EMAIL", email),
         ] {
             self.cmd.env(k, v);
         }
         self.args([
             "-c",
-            &format!("user.name={AUTHOR_NAME}"),
+            &format!("user.name={name}"),
             "-c",
-            &format!("user.email={AUTHOR_EMAIL}"),
+            &format!("user.email={email}"),
         ])
     }
 

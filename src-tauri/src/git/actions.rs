@@ -6,7 +6,7 @@ use anyhow::{Context, Result, anyhow, bail};
 
 use crate::types::{BranchList, DiffHunk, DiffLine, DiffLineKind, FileChange, FileDiff};
 
-use super::connection::{Git, GitAuth};
+use super::connection::{Git, GitAuth, resolve_identity};
 
 pub async fn repo_root(path: &Path) -> Result<PathBuf> {
     if !path.is_dir() {
@@ -311,8 +311,9 @@ pub async fn commit_all(workspace: &Path, message: &str) -> Result<Option<String
         Some(1) => {}
         _ => return Err(staged.error()),
     }
+    let (name, email) = resolve_identity(workspace).await;
     Git::new(workspace)
-        .identity()
+        .identity(&name, &email)
         .no_hooks()
         .args([
             "-c",
