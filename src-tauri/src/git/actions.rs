@@ -389,6 +389,19 @@ pub async fn diff_text(workspace: &Path, base_sha: &str) -> Result<String> {
         .with_context(|| format!("diffing working tree against {base_sha}"))
 }
 
+/// Renames a local branch (the worktree may have `old` checked out).
+pub async fn rename_branch(workspace: &Path, old: &str, new: &str) -> Result<()> {
+    if old == new {
+        return Ok(());
+    }
+    Git::new(workspace)
+        .args(["branch", "-m", old, new])
+        .run()
+        .await
+        .with_context(|| format!("renaming branch {old} to {new}"))?;
+    Ok(())
+}
+
 pub async fn push(workspace: &Path, remote_url: &str, branch: &str, auth: &GitAuth) -> Result<()> {
     let (url, auth) = transport(remote_url, Some(auth));
     let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");

@@ -11,9 +11,9 @@ impl Database {
         let overrides = to_json(&run.overrides)?;
         self.call(move |c| {
             c.execute(
-                "INSERT INTO runs (id, repo_id, title, prompt, status, base_branch, base_sha, branch, workspace_path,
+                "INSERT INTO runs (id, repo_id, title, prompt, status, base_branch, base_sha, branch, change_type, workspace_path,
                     overrides_json, review_pass, pr_title, pr_body, pr_draft, pr_url, error, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?17)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?18)",
                 params![
                     run.id,
                     run.repo_id,
@@ -23,6 +23,7 @@ impl Database {
                     run.base_branch,
                     run.base_sha,
                     run.branch,
+                    enc(&run.change_type),
                     run.workspace_path,
                     overrides,
                     run.review_pass,
@@ -86,6 +87,12 @@ impl Database {
             }
             if let Some(e) = patch.error {
                 put("error = ?", e.map_or(SqlValue::Null, SqlValue::from));
+            }
+            if let Some(v) = patch.branch {
+                put("branch = ?", v.into());
+            }
+            if let Some(v) = patch.change_type {
+                put("change_type = ?", enc(&v).into());
             }
             if let Some(v) = patch.base_sha {
                 put("base_sha = ?", v.into());

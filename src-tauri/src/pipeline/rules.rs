@@ -179,8 +179,12 @@ pub fn slugify(text: &str) -> String {
     }
 }
 
-pub fn branch_name(pattern: &str, id: &str, slug: &str) -> Result<String> {
-    let name = pattern.trim().replace("{id}", id).replace("{slug}", slug);
+pub fn branch_name(pattern: &str, id: &str, slug: &str, change_type: &str) -> Result<String> {
+    let name = pattern
+        .trim()
+        .replace("{id}", id)
+        .replace("{slug}", slug)
+        .replace("{type}", change_type);
     validate_branch_name(&name)?;
     Ok(name)
 }
@@ -189,7 +193,7 @@ pub fn validate_branch_pattern(pattern: &str) -> Result<()> {
     if !pattern.contains("{id}") {
         bail!("branch pattern `{pattern}` must contain {{id}}");
     }
-    branch_name(pattern, "abc123", "slug").map(|_| ())
+    branch_name(pattern, "abc123", "slug", "feature").map(|_| ())
 }
 
 fn validate_branch_name(name: &str) -> Result<()> {
@@ -206,7 +210,7 @@ fn validate_branch_name(name: &str) -> Result<()> {
             .any(|c| c.starts_with('.') || c.ends_with(".lock"))
         || name
             .chars()
-            .any(|c| c.is_ascii_control() || c.is_whitespace() || "~^:?*[\\".contains(c));
+            .any(|c| c.is_ascii_control() || c.is_whitespace() || "~^:?*[\\{}".contains(c));
     if bad {
         bail!("`{name}` is not a valid git branch name");
     }

@@ -123,7 +123,10 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 enum Collected {
-    Plan(String),
+    Plan {
+        plan: String,
+        change_type: ChangeType,
+    },
     Implementation {
         summary: String,
         reported: Option<Vec<ReportedCommand>>,
@@ -425,7 +428,7 @@ impl Orchestrator {
             anyhow::Ok(())
         };
         match collected {
-            Collected::Plan(plan) => {
+            Collected::Plan { plan, change_type } => {
                 let pv = self
                     .db
                     .insert_plan_version(
@@ -436,6 +439,7 @@ impl Orchestrator {
                     )
                     .await?;
                 ctx.log("info", format!("plan version {} saved", pv.version));
+                self.apply_change_type(&ctx.run_id, change_type).await?;
             }
             Collected::Implementation { summary, reported } => {
                 ctx.log("summary", summary);
@@ -776,7 +780,13 @@ fn collect(job: &Job, dir: &Path) -> Result<Collected, Problems> {
     let mut problems = Problems::new();
     let collected = match job.role {
         Role::Planner => artifacts::markdown(dir, tasks::PLAN_FILE)
-            .map(Collected::Plan)
+            .map(|plan| Collected::Plan {
+                plan,
+                change_type: artifacts::read(dir, tasks::CHANGE_TYPE_FILE)
+                    .ok()
+                    .and_then(|t| ChangeType::parse(&t))
+                    .unwrap_or_default(),
+            })
             .map_err(|p| problems.extend(p))
             .ok(),
         Role::Implementer => {
