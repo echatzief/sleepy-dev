@@ -9,7 +9,6 @@ export const ROLES: Role[] = ["planner", "implementer", "reviewer", "pr_writer"]
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface RoleModel {
-  /** pi model reference `provider/id` */
   model: string;
   thinking: ThinkingLevel;
 }
@@ -40,7 +39,6 @@ export interface GlobalSettings {
   resources: Resources;
   piVersion: string;
   defaultAllowlist: string[];
-  /** placeholders `{id}` and `{slug}` */
   branchPattern: string;
 }
 
@@ -314,7 +312,6 @@ export type StageEventBody =
 /** `seq` is unique and increasing across all events; within a stage events arrive in `seq` order. */
 export type StageEvent = { seq: number; runId: RunId; stageId: Id; ts: string } & StageEventBody;
 
-/** In-progress assistant text/thinking of a running stage as of event `seq` (empty otherwise). */
 export interface StagePartial {
   seq: number;
   text: string;

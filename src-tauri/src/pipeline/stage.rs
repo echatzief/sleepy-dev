@@ -1,6 +1,3 @@
-//! Agent stage execution (planner, implementer, reviewer, PR writer). See the lifecycle in the
-//! module docs of `pipeline`.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -21,19 +18,14 @@ use crate::runtime::{AgentContainerSpec, CONTAINER_WORKSPACE, ImageSpec, Mount, 
 use crate::state::run_dir;
 use crate::types::*;
 
-/// Timeout of one configured validation command.
 const VALIDATION_TIMEOUT: Duration = Duration::from_secs(30 * 60);
-/// Validation output kept per command.
 const VALIDATION_OUTPUT_KEEP: usize = 16 * 1024;
 
-/// In-progress assistant text/thinking of each running stage (see `StagePartial`).
 pub(crate) type Partials = Arc<Mutex<HashMap<Id, StagePartial>>>;
 
-/// Per-stage event plumbing. `emit` queues events in order to a writer task, which assigns each
-/// its `seq`, persists non-delta events, updates the stage's `StagePartial` and only then sends
-/// it to the sink, so a UI that subscribes before reading `get_stage_partial` and
-/// `get_stage_events` can merge them with live events by `seq` without gaps or duplicates.
-/// The last reported usage is remembered.
+/// Events are queued in order to a writer task that assigns `seq`, persists non-delta events and
+/// updates the `StagePartial` before sending, so a UI that subscribes before reading
+/// `get_stage_partial`/`get_stage_events` can merge by `seq` without gaps or duplicates.
 pub(crate) struct StageCtx {
     pub run_id: RunId,
     pub stage_id: Id,
@@ -78,7 +70,6 @@ impl StageCtx {
                     match &ev.body {
                         StageEventBody::TextDelta { delta } => p.text.push_str(delta),
                         StageEventBody::ThinkingDelta { delta } => p.thinking.push_str(delta),
-                        // The message ended (completed, a tool call follows, or a model error).
                         StageEventBody::AssistantText { .. } | StageEventBody::ToolStart { .. } => {
                             p.text.clear();
                             p.thinking.clear();
@@ -121,7 +112,6 @@ impl StageCtx {
         self.usage.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// Wait until every event is persisted and sent.
     pub async fn finish(self) {
         drop(self.tx);
         let _ = self.writer.await;
@@ -132,7 +122,6 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Typed outputs of a stage, persisted after the stage's changes are committed.
 enum Collected {
     Plan(String),
     Implementation {
@@ -147,16 +136,13 @@ enum Collected {
     Pr(PrArtifact),
 }
 
-/// Everything an agent stage needs, prepared before the container starts.
 struct Job {
     role: Role,
     task: String,
-    /// Artifact files this stage must write (cleared before it starts).
     expected: Vec<String>,
     configured_validation: Vec<String>,
     /// Commit message for kept changes; `None` discards workspace changes.
     commit_message: Option<String>,
-    /// Feedback text stored with a planner-authored plan version.
     plan_feedback: Option<String>,
 }
 
@@ -202,7 +188,6 @@ impl Orchestrator {
             )
             .await?;
 
-        // Wait for a container slot.
         ctx.log(
             "info",
             format!(
@@ -307,7 +292,6 @@ impl Orchestrator {
         }
         let collected = outcome?;
 
-        // Keep or discard the workspace changes.
         let end_sha = match &job.commit_message {
             Some(message) => match git::commit_all(&workspace, message).await? {
                 Some(sha) => {
@@ -341,7 +325,6 @@ impl Orchestrator {
         Ok(Some(end_sha))
     }
 
-    /// Prompt, artifact check (+ one fix-up prompt), validation.
     async fn converse(
         &self,
         ctx: &StageCtx,
@@ -420,7 +403,6 @@ impl Orchestrator {
         Ok(collected)
     }
 
-    /// Store stage results that only count once the stage succeeded.
     async fn persist(
         &self,
         ctx: &StageCtx,
@@ -625,7 +607,6 @@ impl Orchestrator {
         })
     }
 
-    /// Succeeded stages of the current review loop (after the last successful implementer stage).
     async fn review_loop(&self, run_id: &str) -> Result<(Option<Stage>, Vec<Stage>)> {
         let stages = self.db.list_stages(run_id).await?;
         let ok = |s: &&Stage| s.status == StageStatus::Succeeded;
@@ -643,7 +624,6 @@ impl Orchestrator {
         Ok((implementer, passes))
     }
 
-    /// Earlier findings in this loop, failed checks of the previous stage, latest change feedback.
     async fn review_context(
         &self,
         run_id: &str,
@@ -681,7 +661,6 @@ impl Orchestrator {
         Ok((findings, failures, change_feedback))
     }
 
-    /// Open findings of the last review pass and the latest validation results.
     async fn pr_context(&self, run_id: &str) -> Result<(Vec<Finding>, Vec<ValidationResult>)> {
         let (implementer, passes) = self.review_loop(run_id).await?;
         let open = match passes.last() {
@@ -723,7 +702,6 @@ impl Orchestrator {
         Ok(prompts::resolve_system_prompt(role, sources))
     }
 
-    /// The run's agent image; rebuilt from an export of the base commit if it was removed.
     #[allow(clippy::too_many_arguments)]
     async fn stage_image(
         &self,
@@ -779,7 +757,6 @@ fn settle(settled: Settled) -> Result<()> {
     }
 }
 
-/// Validate this job's artifacts, gathering every problem.
 fn collect(job: &Job, dir: &Path) -> Result<Collected, Problems> {
     let reported = |problems: &mut Problems| -> Option<Vec<ReportedCommand>> {
         if !job.configured_validation.is_empty() {
@@ -851,7 +828,6 @@ fn collect(job: &Job, dir: &Path) -> Result<Collected, Problems> {
     }
 }
 
-/// Repo-settings ∪ config.toml validation commands, in order, deduplicated.
 fn validation_commands(repo: &Repo, config: &RepoConfig) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for c in repo
@@ -882,8 +858,6 @@ pub(crate) fn load_base_config(rdir: &Path) -> Result<RepoConfig> {
     repo_config::load(&rdir.join("base"))
 }
 
-/// Read-only git metadata: the workspace's `.git` (dir for clones, file for worktrees) and, for
-/// worktrees, the repo's common dir at its identical host path.
 async fn git_mounts(workspace: &Path) -> Result<Vec<Mount>> {
     let mut mounts = vec![Mount {
         host: workspace.join(".git"),

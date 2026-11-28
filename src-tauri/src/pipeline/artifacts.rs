@@ -1,7 +1,3 @@
-//! Parsing and validation of the files agents write under `/jobless-developer/run`
-//! (host: `runs/<id>/artifacts`). Every parser returns either the typed value or a list of
-//! human-readable problems that are sent back to the agent in a single fix-up prompt.
-
 use std::path::Path;
 
 use serde_json::Value;
@@ -11,7 +7,6 @@ use crate::types::{FindingStatus, Severity};
 
 pub type Problems = Vec<String>;
 
-/// A command the agent reports having run (`validation-commands.json`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReportedCommand {
     pub command: String,
@@ -24,10 +19,8 @@ pub struct PrArtifact {
     pub body: String,
 }
 
-/// Max artifact size read from disk.
 const MAX_ARTIFACT_BYTES: u64 = 2 * 1024 * 1024;
 
-/// Read `name` from `dir`; missing, oversized or non-UTF-8 files are problems.
 pub fn read(dir: &Path, name: &str) -> Result<String, Problems> {
     let path = dir.join(name);
     let meta = match std::fs::symlink_metadata(&path) {
@@ -51,7 +44,6 @@ pub fn read(dir: &Path, name: &str) -> Result<String, Problems> {
     }
 }
 
-/// Non-empty Markdown file.
 pub fn markdown(dir: &Path, name: &str) -> Result<String, Problems> {
     let text = read(dir, name)?;
     if text.trim().is_empty() {
@@ -64,7 +56,6 @@ fn parse_json(name: &str, text: &str) -> Result<Value, Problems> {
     serde_json::from_str(text).map_err(|e| vec![format!("`{name}` is not valid JSON: {e}")])
 }
 
-/// `{"findings": [{severity, file, line, title, description, status, reason}]}`.
 pub fn parse_findings(name: &str, text: &str) -> Result<Vec<NewFinding>, Problems> {
     let root = parse_json(name, text)?;
     let Some(items) = root.get("findings").and_then(Value::as_array) else {
@@ -171,7 +162,6 @@ pub fn parse_findings(name: &str, text: &str) -> Result<Vec<NewFinding>, Problem
     }
 }
 
-/// `{"title": "...", "body": "..."}`.
 pub fn parse_pr(name: &str, text: &str) -> Result<PrArtifact, Problems> {
     let root = parse_json(name, text)?;
     let mut problems = Vec::new();
@@ -207,7 +197,6 @@ pub fn parse_pr(name: &str, text: &str) -> Result<PrArtifact, Problems> {
     }
 }
 
-/// `[{"command": "...", "exitCode": 0}]`.
 pub fn parse_validation_commands(name: &str, text: &str) -> Result<Vec<ReportedCommand>, Problems> {
     let root = parse_json(name, text)?;
     let Some(items) = root.as_array() else {

@@ -5,7 +5,6 @@ use crate::db::{Database, json_col, to_json};
 use crate::types::*;
 
 impl Database {
-    /// Stores the event with `event.seq` (from `next_event_seq`) as its row id.
     pub async fn insert_event(&self, event: &StageEvent) -> Result<()> {
         let json = to_json(&event.body)?;
         let (seq, run_id, stage_id, ts) = (
@@ -24,7 +23,6 @@ impl Database {
         .await
     }
 
-    /// Oldest first.
     pub async fn list_events(&self, stage_id: Id) -> Result<Vec<StageEvent>> {
         self.call(move |c| {
             let mut st = c.prepare(

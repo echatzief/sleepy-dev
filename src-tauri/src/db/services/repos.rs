@@ -23,7 +23,6 @@ impl Database {
         .await
     }
 
-    /// `repo.id` and `repo.created_at` are assigned.
     pub async fn insert_repo(&self, repo: Repo) -> Result<Repo> {
         let settings = to_json(&repo.settings)?;
         self.call(move |c| {
@@ -80,7 +79,6 @@ impl Database {
         .await
     }
 
-    /// Deletes the repo and (cascading) its runs and prompts.
     pub async fn delete_repo(&self, id: Id) -> Result<()> {
         self.call(move |c| {
             c.execute("DELETE FROM repos WHERE id = ?1", [id])?;

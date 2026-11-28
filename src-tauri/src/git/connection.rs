@@ -1,5 +1,3 @@
-//! The `git` command builder: argument assembly, environment, hook disabling and token injection.
-
 use std::path::Path;
 use std::process::Stdio;
 
@@ -9,7 +7,6 @@ use tokio::process::Command;
 
 use super::{RemoteScheme, parse_remote_url};
 
-/// Commit identity used for stage commits.
 pub const AUTHOR_NAME: &str = "jobless-developer";
 pub const AUTHOR_EMAIL: &str = "jobless-developer@localhost";
 
@@ -32,7 +29,6 @@ pub(super) struct Output {
     pub(super) stdout: String,
     stderr: String,
     display: String,
-    /// Token auth was configured for this command.
     authed: bool,
 }
 
@@ -143,8 +139,8 @@ impl Git {
         self.args(["-c", "core.hooksPath=/dev/null"])
     }
 
-    /// Token auth for HTTPS requests to `url`'s origin; also disables credential helpers so a
-    /// rejected token fails instead of falling back to stored credentials.
+    /// Also disables credential helpers so a rejected token fails instead of falling back to
+    /// stored credentials.
     pub(super) fn auth(mut self, url: &str, auth: Option<&GitAuth>) -> Self {
         let Some(auth) = auth else { return self };
         let Some(parsed) = parse_remote_url(url)
@@ -211,7 +207,6 @@ impl Git {
         })
     }
 
-    /// Run; non-zero exit is an error carrying stderr. Returns stdout.
     pub(super) async fn run(self) -> Result<String> {
         let out = self.run_status().await?;
         if out.success() {

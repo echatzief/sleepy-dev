@@ -29,7 +29,6 @@ impl Database {
         .await
     }
 
-    /// Oldest first.
     pub async fn list_plan_versions(&self, run_id: &str) -> Result<Vec<PlanVersion>> {
         let run_id = run_id.to_owned();
         self.call(move |c| {

@@ -1,5 +1,3 @@
-//! Row structs and row mappers, one file per entity, plus the DB-only input/patch structs.
-
 mod feedback;
 mod finding;
 mod host_account;

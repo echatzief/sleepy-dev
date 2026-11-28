@@ -3,7 +3,6 @@ use rusqlite::Row;
 use crate::db::dec;
 use crate::types::*;
 
-/// New finding parsed from a reviewer artifact.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewFinding {
     pub severity: Severity,

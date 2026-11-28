@@ -6,7 +6,6 @@ use crate::types::*;
 
 use super::{CmdResult, err};
 
-/// Models from pi's registry inside the pi image; cached in the DB unless `refresh`.
 #[tauri::command]
 pub async fn list_models(state: State<'_, AppState>, refresh: bool) -> CmdResult<Vec<ModelInfo>> {
     state.list_models(refresh).await.map_err(err)

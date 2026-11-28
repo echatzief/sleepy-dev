@@ -6,7 +6,6 @@ use crate::db::{Database, RUN_SELECT, RunPatch, enc, get_run, now, run_row, to_j
 use crate::types::*;
 
 impl Database {
-    /// Insert a new run (status, timestamps and usage as given/derived).
     pub async fn insert_run(&self, run: &Run) -> Result<Run> {
         let run = run.clone();
         let overrides = to_json(&run.overrides)?;
@@ -45,7 +44,6 @@ impl Database {
         self.call(move |c| get_run(c, &id)).await
     }
 
-    /// Newest first.
     pub async fn list_runs(&self) -> Result<Vec<Run>> {
         self.call(|c| {
             let mut st = c.prepare(&format!("{RUN_SELECT} ORDER BY r.created_at DESC, r.id"))?;
@@ -66,7 +64,6 @@ impl Database {
         .await
     }
 
-    /// Agent image tag recorded at Prepare.
     pub async fn run_image(&self, id: &str) -> Result<Option<String>> {
         let id = id.to_owned();
         self.call(move |c| {
@@ -75,7 +72,6 @@ impl Database {
         .await
     }
 
-    /// Apply `patch` (always bumps `updated_at`) and return the updated run.
     pub async fn update_run(&self, id: &str, patch: RunPatch) -> Result<Run> {
         let id = id.to_owned();
         self.call(move |c| {
@@ -128,7 +124,6 @@ impl Database {
         .await
     }
 
-    /// Startup recovery; returns the ids of runs that were marked `Failed`.
     pub async fn recover_interrupted(&self) -> Result<Vec<RunId>> {
         self.call(|c| {
             let tx = c.transaction()?;
@@ -157,7 +152,6 @@ impl Database {
         .await
     }
 
-    /// Full run detail for the UI.
     pub async fn run_detail(&self, run_id: &str) -> Result<RunDetail> {
         Ok(RunDetail {
             run: self.get_run(run_id).await?,

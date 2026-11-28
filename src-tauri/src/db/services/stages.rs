@@ -5,7 +5,6 @@ use crate::db::{Database, STAGE_SELECT, StageParams, enc, get_stage, now, stage_
 use crate::types::*;
 
 impl Database {
-    /// New `queued` stage.
     pub async fn insert_stage(
         &self,
         run_id: &str,
@@ -49,7 +48,6 @@ impl Database {
         .await
     }
 
-    /// Oldest first.
     pub async fn list_stages(&self, run_id: &str) -> Result<Vec<Stage>> {
         let run_id = run_id.to_owned();
         self.call(move |c| {
@@ -60,7 +58,6 @@ impl Database {
         .await
     }
 
-    /// `queued` → `running`.
     pub async fn start_stage(&self, id: Id, start_sha: Option<String>) -> Result<Stage> {
         self.call(move |c| {
             c.execute(

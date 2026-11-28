@@ -26,27 +26,19 @@ use super::{CONTAINER_ARTIFACTS, CONTAINER_PI_DIR, CONTAINER_WORKSPACE, LABEL_AP
 use crate::pi::PiSession;
 use crate::types::{DockerStatus, ModelInfo, PruneReport};
 
-/// Label with the stage id on agent containers.
 pub const LABEL_STAGE: &str = "dev.jobless-developer.stage";
-/// Label with the container kind (`agent`, `proxy`, `models`, `auth-refresh`).
 pub const LABEL_KIND: &str = "dev.jobless-developer.kind";
-/// File name of the system prompt inside the stage pi dir.
 pub const SYSTEM_PROMPT_FILE: &str = "system.md";
 
-/// Request timeout (until response headers) for Docker API calls.
 const DOCKER_TIMEOUT_SECS: u64 = 300;
-/// `ExecResult::output` keeps this many trailing bytes.
 const EXEC_OUTPUT_LIMIT: usize = 64 * 1024;
 
-/// Docker connection plus app paths. Cheap to clone.
 #[derive(Clone)]
 pub struct Runtime {
     pub docker: bollard::Docker,
-    /// `~/Library/Application Support/jobless-developer`
     pub data_dir: PathBuf,
 }
 
-/// Bind mount `host -> container`.
 #[derive(Debug, Clone)]
 pub struct Mount {
     pub host: PathBuf,
@@ -60,24 +52,17 @@ pub struct AgentContainerSpec {
     pub stage_id: i64,
     pub image: String,
     pub network: RunNetwork,
-    /// Host path mounted at `/workspace`.
     pub workspace: PathBuf,
-    /// Host path mounted at `/jobless-developer/run`.
     pub artifacts_dir: PathBuf,
-    /// Host path mounted at `/jobless-developer/pi` (prepared by `PiAuth::prepare_stage_dir`).
     pub pi_dir: PathBuf,
-    /// Extra mounts, e.g. the git common dir of a worktree at its identical host path.
     pub extra_mounts: Vec<Mount>,
-    /// pi model reference `provider/id`.
     pub model: String,
     pub thinking: String,
-    /// Full system prompt text; written to the pi dir and passed via `--system-prompt <file>`.
     pub system_prompt: String,
     pub cpus: f64,
     pub memory_mb: u64,
 }
 
-/// A running agent container with an attached pi RPC session.
 pub struct AgentContainer {
     pub container_id: String,
     pub pi: PiSession,
@@ -86,12 +71,10 @@ pub struct AgentContainer {
 #[derive(Debug, Clone)]
 pub struct ExecResult {
     pub exit_code: i64,
-    /// Combined stdout+stderr, truncated to the last 64 KiB.
     pub output: String,
     pub timed_out: bool,
 }
 
-/// Parameters for a container running pi in RPC mode.
 struct PiContainer {
     name: String,
     image: String,
@@ -104,7 +87,6 @@ struct PiContainer {
 }
 
 impl Runtime {
-    /// Connect via the local Docker socket (Docker Desktop `desktop-linux` context or `DOCKER_HOST`).
     pub async fn connect(data_dir: PathBuf) -> Result<Self> {
         let desktop = dirs::home_dir().map(|h| h.join(".docker/run/docker.sock"));
         let docker = match desktop.filter(|p| p.exists()) {
@@ -156,8 +138,6 @@ impl Runtime {
         }
     }
 
-    /// Build (or reuse cached) agent image for a workspace; returns the image tag.
-    /// `log` receives build output lines.
     pub async fn ensure_agent_image(
         &self,
         spec: &ImageSpec,
@@ -166,7 +146,6 @@ impl Runtime {
         image::ensure_agent_image(&self.docker, spec, log).await
     }
 
-    /// Pi-capable image without a repo (fallback base + pi layer), for model listing and auth refresh.
     pub async fn ensure_tool_image(&self, pi_version: &str) -> Result<String> {
         image::ensure_tool_image(
             &self.docker,
@@ -176,7 +155,6 @@ impl Runtime {
         .await
     }
 
-    /// Create the run's internal network and (re)start its proxy with `allowlist`. Idempotent.
     pub async fn ensure_run_network(
         &self,
         run_id: &str,
@@ -294,7 +272,6 @@ impl Runtime {
         Ok(net)
     }
 
-    /// Remove the run's proxy container and network.
     pub async fn teardown_run_network(&self, run_id: &str) -> Result<()> {
         self.force_remove(&proxy::proxy_name(run_id)).await?;
         let network = proxy::network_name(run_id);
@@ -305,7 +282,6 @@ impl Runtime {
         }
     }
 
-    /// Create + start an agent container running `pi --mode rpc --no-session` and attach to it.
     #[allow(clippy::unnecessary_lazy_evaluations)]
     pub async fn start_agent(&self, spec: &AgentContainerSpec) -> Result<AgentContainer> {
         tokio::fs::create_dir_all(&spec.pi_dir)
@@ -377,7 +353,6 @@ impl Runtime {
         Ok(AgentContainer { container_id, pi })
     }
 
-    /// Run `sh -lc <command>` in `/workspace` of a running container.
     pub async fn exec(
         &self,
         container_id: &str,
@@ -471,7 +446,6 @@ impl Runtime {
         })
     }
 
-    /// Stop (10s grace) and remove a container. Missing containers are not an error.
     pub async fn remove_container(&self, container_id: &str) -> Result<()> {
         match self
             .docker
@@ -492,7 +466,6 @@ impl Runtime {
         self.force_remove(container_id).await
     }
 
-    /// Start a short-lived pi RPC container from `image` with `pi_dir` and return `get_available_models`.
     pub async fn list_models(
         &self,
         image: &str,
@@ -535,7 +508,6 @@ impl Runtime {
         Ok(models.iter().filter_map(model_info).collect())
     }
 
-    /// Remove app-built images not used by any container.
     pub async fn prune_images(&self) -> Result<PruneReport> {
         let containers = self
             .docker
@@ -585,7 +557,6 @@ impl Runtime {
         Ok(report)
     }
 
-    /// On startup: remove containers labeled `dev.jobless-developer` left from a previous app session.
     pub async fn cleanup_orphans(&self) -> Result<()> {
         let filters = HashMap::from([("label", vec![LABEL_APP])]);
         let containers = self
@@ -629,8 +600,6 @@ impl Runtime {
         Ok(())
     }
 
-    // ---- helpers -------------------------------------------------------------------------------
-
     async fn ensure_network(&self, name: &str, run_id: &str) -> Result<()> {
         match self.docker.inspect_network(name, None).await {
             Ok(_) => return Ok(()),
@@ -656,7 +625,6 @@ impl Runtime {
         }
     }
 
-    /// Create, attach, start; returns the container id and its pi session. Removes the container on failure.
     async fn start_pi_container(&self, c: PiContainer) -> Result<(String, PiSession)> {
         let mut host_config = c.host_config;
         host_config.mounts = Some(c.mounts);
@@ -774,7 +742,6 @@ impl Runtime {
         String::from_utf8_lossy(&out).into_owned()
     }
 
-    /// Run a command in a container and wait for it, ignoring output.
     async fn quiet_exec(&self, container_id: &str, cmd: Vec<String>) -> Result<()> {
         let exec = self
             .docker
@@ -797,7 +764,6 @@ impl Runtime {
         Ok(())
     }
 
-    /// Kill a timed-out exec's process tree (pid recorded by the exec wrapper).
     async fn kill_exec_tree(&self, container_id: &str, pid_file: &str) {
         let script = format!(
             "kill_tree() {{ for c in $(cat /proc/$1/task/*/children 2>/dev/null); do kill_tree $c; done; kill -KILL $1 2>/dev/null; }}; \
@@ -813,7 +779,6 @@ impl Runtime {
     }
 }
 
-/// Environment every pi container gets.
 fn pi_env() -> Vec<String> {
     vec![
         format!("PI_CODING_AGENT_DIR={CONTAINER_PI_DIR}"),

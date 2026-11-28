@@ -18,7 +18,6 @@
   }: {
     roles: Record<Key, RoleModel | null>;
     nullable?: boolean;
-    /** Effective inherited value per role, shown in the "inherit" option. */
     inherited?: Record<Key, RoleModel | null>;
   } = $props();
 

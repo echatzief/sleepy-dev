@@ -25,7 +25,6 @@
     void loadModels();
   });
 
-  // Reset the draft when the repo changes (navigation or first load).
   $effect(() => {
     if (repo && draftFor !== repo.id) {
       draft = structuredClone($state.snapshot(repo.settings));

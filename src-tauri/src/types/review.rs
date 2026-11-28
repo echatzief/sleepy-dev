@@ -14,15 +14,11 @@ pub enum Severity {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FindingStatus {
-    /// Reviewer fixed it in this pass.
     Fixed,
-    /// Reviewer decided it does not make sense to act on; `reason` explains.
     Dismissed,
-    /// Reviewer could not fix it.
     Open,
 }
 
-/// One reviewer finding; written by the reviewer to `findings-pass-<n>.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Finding {
@@ -46,11 +42,9 @@ pub struct ValidationResult {
     pub run_id: RunId,
     pub stage_id: Id,
     pub command: String,
-    /// `configured` (repo settings/config.toml) or `agent` (chosen by the agent, reported in summary).
     pub source: String,
     pub exit_code: i64,
     pub ok: bool,
-    /// Tail of combined stdout/stderr.
     pub output: String,
     pub created_at: String,
 }
