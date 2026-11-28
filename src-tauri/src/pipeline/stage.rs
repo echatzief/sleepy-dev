@@ -501,13 +501,7 @@ impl Orchestrator {
             branch: run.branch.clone(),
         };
         let validation = validation_commands(repo, base_config);
-        let label = step.label();
-        let commit = Some(format!(
-            "{}: {}\n\n{label} (run {})",
-            run.change_type.commit_prefix(),
-            run.title.trim(),
-            run.id
-        ));
+        let commit = Some(run.title.trim().to_owned());
         let current_diff = || async {
             let diff = git::diff_text(workspace, base_sha).await?;
             anyhow::Ok(Some(diff).filter(|d| !d.trim().is_empty()))

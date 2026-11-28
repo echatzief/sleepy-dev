@@ -40,15 +40,6 @@ impl ChangeType {
         }
     }
 
-    /// Conventional-commit type prefix for commit subjects.
-    pub fn commit_prefix(self) -> &'static str {
-        match self {
-            ChangeType::Feature => "feat",
-            ChangeType::Bug => "fix",
-            ChangeType::Tc => "chore",
-        }
-    }
-
     /// Lenient parse of a planner-written type label; `None` when unrecognised.
     pub fn parse(text: &str) -> Option<Self> {
         match text.trim().to_ascii_lowercase().as_str() {

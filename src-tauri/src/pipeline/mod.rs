@@ -103,20 +103,6 @@ impl Step {
             StageKind::Push => Step::Push,
         }
     }
-
-    fn label(&self) -> String {
-        match self {
-            Step::Reviewer(n) => format!("reviewer pass {n}"),
-            other => enum_label(&other.kind()),
-        }
-    }
-}
-
-fn enum_label<T: serde::Serialize>(v: &T) -> String {
-    serde_json::to_value(v)
-        .ok()
-        .and_then(|v| v.as_str().map(str::to_owned))
-        .unwrap_or_default()
 }
 
 enum Start {
