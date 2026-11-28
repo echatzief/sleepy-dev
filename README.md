@@ -1,4 +1,4 @@
-# Jobless Developer
+# SleepyDev
 
 A macOS desktop "dark factory": give it a repo and a prompt, and pi agents running in containers
 plan, implement, review and fix the change. You approve the plan, review the diff, and approve the PR.
@@ -26,16 +26,16 @@ Prepare → Planner → [you: approve / edit / feedback]
 | `src-tauri/src/pi/` | pi RPC client, pi auth reuse |
 | `src-tauri/src/git/` | Worktrees/clones/commits/diffs/push; GitHub & GitLab REST (incl. self-hosted) |
 | `src-tauri/src/db/` | SQLite persistence (models, per-entity query services, SQL migrations) |
-| `src-tauri/src/config/` | Repo-committed `.jobless-developer/` config, Keychain secrets |
+| `src-tauri/src/config/` | Repo-committed `.sleepy-dev/` config, Keychain secrets |
 | `src-tauri/src/prompts/` | Built-in system prompts, task messages, prompt resolution |
 | `src/` | Svelte UI |
 
-App data: `~/Library/Application Support/jobless-developer/` (`db.sqlite`, `runs/<id>/{workspace,artifacts,pi}`).
+App data: `~/Library/Application Support/sleepy-dev/` (`db.sqlite`, `runs/<id>/{workspace,artifacts,pi}`).
 
 ## Repo configuration (optional, committed in the target repo)
 
-- `.jobless-developer/config.toml` — `[validation] commands = [...]`, `[network] allow = [...]`
-- `.jobless-developer/prompts/<planner|implementer|reviewer|pr_writer>.md` — system prompt override
+- `.sleepy-dev/config.toml` — `[validation] commands = [...]`, `[network] allow = [...]`
+- `.sleepy-dev/prompts/<planner|implementer|reviewer|pr_writer>.md` — system prompt override
 
 ## Requirements
 

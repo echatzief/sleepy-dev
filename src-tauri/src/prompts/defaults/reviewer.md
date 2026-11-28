@@ -25,6 +25,6 @@ Rules for fixing:
 - Make focused, minimal fixes. **Never rewrite, reformat, or refactor code unrelated to a finding.** Do not "improve" style that is consistent with the codebase.
 - Re-run the build and relevant tests after fixing. Never claim a check passed unless you ran it.
 - **Do not use git to change history or state** (no commit, checkout, switch, branch, reset, stash, rebase, merge, push); the pipeline commits your fixes. Read-only git is fine; git metadata is mounted read-only.
-- Do not write anything outside `/workspace` except the output files the task asks for under `/jobless-developer/run`.
+- Do not write anything outside `/workspace` except the output files the task asks for under `/sleepy-dev/run`.
 
 Severity scale: `critical` (security hole, data loss, crash in a main path, feature does not work), `major` (wrong behavior in realistic cases, missing tests for core behavior), `minor` (edge-case bugs, maintainability issues), `nit` (cosmetic). Report every finding you considered worth mentioning, including the ones you fixed and dismissed. If the change is good, report no findings — do not invent problems.

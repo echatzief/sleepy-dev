@@ -1,4 +1,4 @@
-# jobless-developer pi layer: adds pi (and its own Node runtime) on top of any base image.
+# sleepy-dev pi layer: adds pi (and its own Node runtime) on top of any base image.
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 

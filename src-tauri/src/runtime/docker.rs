@@ -26,8 +26,8 @@ use super::{CONTAINER_ARTIFACTS, CONTAINER_PI_DIR, CONTAINER_WORKSPACE, LABEL_AP
 use crate::pi::PiSession;
 use crate::types::{DockerStatus, ModelInfo, PruneReport};
 
-pub const LABEL_STAGE: &str = "dev.jobless-developer.stage";
-pub const LABEL_KIND: &str = "dev.jobless-developer.kind";
+pub const LABEL_STAGE: &str = "dev.sleepy-dev.stage";
+pub const LABEL_KIND: &str = "dev.sleepy-dev.kind";
 pub const SYSTEM_PROMPT_FILE: &str = "system.md";
 
 const DOCKER_TIMEOUT_SECS: u64 = 300;

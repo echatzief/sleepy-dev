@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 use super::LABEL_APP;
 
-pub const IMAGE_REPO_PREFIX: &str = "jobless-developer/";
+pub const IMAGE_REPO_PREFIX: &str = "sleepy-dev/";
 
 const BASE_DOCKERFILE: &str = include_str!("../../assets/base.Dockerfile");
 const PI_LAYER_DOCKERFILE: &str = include_str!("../../assets/pi-layer.Dockerfile");
@@ -18,7 +18,7 @@ const INSTALL_PI_SH: &str = include_str!("../../assets/install-pi.sh");
 const PROXY_DOCKERFILE: &str = include_str!("../../assets/proxy.Dockerfile");
 const TINYPROXY_CONF: &str = include_str!("../../assets/tinyproxy.conf");
 
-const INJECTED_DOCKERFILE: &str = ".jobless-developer.Dockerfile";
+const INJECTED_DOCKERFILE: &str = ".sleepy-dev.Dockerfile";
 
 pub type Log<'a> = &'a (dyn Fn(String) + Send + Sync);
 

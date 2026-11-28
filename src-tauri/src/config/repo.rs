@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 use crate::types::Role;
 
-const DIR: &str = ".jobless-developer";
+const DIR: &str = ".sleepy-dev";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RepoConfig {

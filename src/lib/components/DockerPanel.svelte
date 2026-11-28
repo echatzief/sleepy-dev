@@ -9,7 +9,7 @@
   let report = $state<PruneReport | null>(null);
 
   async function prune() {
-    if (!(await confirmAction("Remove unused jobless-developer agent images?", "Prune images"))) return;
+    if (!(await confirmAction("Remove unused sleepy-dev agent images?", "Prune images"))) return;
     pruning = true;
     try {
       report = await api.pruneImages();

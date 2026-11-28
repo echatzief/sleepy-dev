@@ -40,7 +40,7 @@
 <aside class="sidebar">
   <div class="brand">
     <span class="logo">◆</span>
-    <span>Jobless Developer</span>
+    <span>SleepyDev</span>
   </div>
   <nav>
     {#each nav as item (item.href)}

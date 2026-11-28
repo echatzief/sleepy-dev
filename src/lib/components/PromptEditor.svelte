@@ -96,7 +96,7 @@
           {:else}
             No repo prompt: runs use the global {ROLE_LABEL[role].toLowerCase()} prompt.
           {/if}
-          A committed <code>.jobless-developer/prompts/{role}.md</code> in the repo overrides this.
+          A committed <code>.sleepy-dev/prompts/{role}.md</code> in the repo overrides this.
         </div>
       {:else if !active}
         <div class="note small">No saved versions: the built-in prompt is in use.</div>

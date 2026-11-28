@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::git::{RemoteScheme, parse_remote_url};
 use crate::types::{HostAccount, HostKind};
 
-const USER_AGENT: &str = "jobless-developer";
+const USER_AGENT: &str = "sleepy-dev";
 
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()

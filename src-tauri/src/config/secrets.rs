@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 
-const SERVICE: &str = "dev.jobless-developer";
+const SERVICE: &str = "dev.sleepy-dev";
 
 fn entry(account_id: i64) -> Result<keyring::Entry> {
     keyring::Entry::new(SERVICE, &format!("host-account-{account_id}"))

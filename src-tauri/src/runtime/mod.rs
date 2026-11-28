@@ -10,7 +10,7 @@ pub use image::ImageSpec;
 pub use proxy::RunNetwork;
 
 pub const CONTAINER_WORKSPACE: &str = "/workspace";
-pub const CONTAINER_ARTIFACTS: &str = "/jobless-developer/run";
-pub const CONTAINER_PI_DIR: &str = "/jobless-developer/pi";
-pub const LABEL_RUN: &str = "dev.jobless-developer.run";
-pub const LABEL_APP: &str = "dev.jobless-developer";
+pub const CONTAINER_ARTIFACTS: &str = "/sleepy-dev/run";
+pub const CONTAINER_PI_DIR: &str = "/sleepy-dev/pi";
+pub const LABEL_RUN: &str = "dev.sleepy-dev.run";
+pub const LABEL_APP: &str = "dev.sleepy-dev";

@@ -1,5 +1,5 @@
 //! Planner and PR-writer workspace changes are discarded. A pruned agent image is rebuilt from
-//! an export of the base commit, never from agent-written files, and `.jobless-developer/` is
+//! an export of the base commit, never from agent-written files, and `.sleepy-dev/` is
 //! always read from the snapshot taken at Prepare.
 
 pub mod artifacts;

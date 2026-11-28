@@ -1,4 +1,4 @@
-# jobless-developer per-run egress proxy (allowlist filter is uploaded per container).
+# sleepy-dev per-run egress proxy (allowlist filter is uploaded per container).
 FROM alpine:3.22
 RUN apk add --no-cache tinyproxy \
  && touch /etc/tinyproxy/filter
