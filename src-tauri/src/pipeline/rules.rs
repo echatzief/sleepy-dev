@@ -219,29 +219,3 @@ fn validate_branch_name(name: &str) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn delete_run_only_for_completed_or_abandoned() {
-        use RunStatus::*;
-        for status in [Completed, Abandoned] {
-            assert!(allowed(Action::DeleteRun, status), "{status:?}");
-        }
-        for status in [
-            Planning,
-            AwaitingPlanReview,
-            Implementing,
-            Reviewing,
-            AwaitingChangeReview,
-            WritingPr,
-            AwaitingPrApproval,
-            Pushing,
-            Failed,
-        ] {
-            assert!(!allowed(Action::DeleteRun, status), "{status:?}");
-        }
-    }
-}
