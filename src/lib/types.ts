@@ -133,6 +133,8 @@ export type RunStatus =
   | "failed"
   | "abandoned";
 
+export type ChangeType = "feature" | "bug" | "tc";
+
 export interface RunPromptOverrides {
   planner: string | null;
   implementer: string | null;
@@ -172,6 +174,7 @@ export interface Run {
   baseBranch: string;
   baseSha: string | null;
   branch: string;
+  changeType: ChangeType;
   workspacePath: string | null;
   overrides: RunOverrides;
   reviewPass: number;

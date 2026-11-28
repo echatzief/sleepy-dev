@@ -226,7 +226,13 @@ impl Orchestrator {
             .as_deref()
             .filter(|p| !p.trim().is_empty())
             .unwrap_or(&settings.branch_pattern);
-        let branch = rules::branch_name(pattern, &id, &rules::slugify(&title))?;
+        let change_type = ChangeType::default();
+        let branch = rules::branch_name(
+            pattern,
+            &id,
+            &rules::slugify(&title),
+            change_type.branch_token(),
+        )?;
         let now = crate::db::now();
         let run = Run {
             id: id.clone(),
@@ -238,6 +244,7 @@ impl Orchestrator {
             base_branch: base_branch.to_owned(),
             base_sha: None,
             branch,
+            change_type,
             workspace_path: None,
             overrides: input.overrides,
             review_pass: 0,
@@ -255,6 +262,47 @@ impl Orchestrator {
         self.sink.run_updated(&run);
         self.launch(reservation, Start::Step(Step::Prepare));
         Ok(run)
+    }
+
+    /// Records the planner's change classification and, when the branch pattern uses `{type}`,
+    /// recomputes the branch and renames the run's worktree branch to match. Nothing is pushed
+    /// before the Push step, so renaming the local branch here is safe.
+    pub(crate) async fn apply_change_type(
+        &self,
+        run_id: &str,
+        change_type: ChangeType,
+    ) -> Result<()> {
+        let run = self.db.get_run(run_id).await?;
+        let repo = self.db.get_repo(run.repo_id).await?;
+        let settings = self.db.get_settings().await?;
+        let pattern = repo
+            .settings
+            .branch_pattern
+            .as_deref()
+            .filter(|p| !p.trim().is_empty())
+            .unwrap_or(&settings.branch_pattern);
+        let branch = rules::branch_name(
+            pattern,
+            run_id,
+            &rules::slugify(&run.title),
+            change_type.branch_token(),
+        )?;
+        let mut patch = RunPatch {
+            change_type: Some(change_type),
+            ..Default::default()
+        };
+        if branch != run.branch {
+            if let Some(ws) = run
+                .workspace_path
+                .as_deref()
+                .filter(|p| std::path::Path::new(p).join(".git").exists())
+            {
+                git::rename_branch(std::path::Path::new(ws), &run.branch, &branch).await?;
+            }
+            patch.branch = Some(branch);
+        }
+        self.db.update_run(run_id, patch).await?;
+        Ok(())
     }
 
     pub async fn approve_plan(self: &Arc<Self>, run_id: &str) -> Result<()> {

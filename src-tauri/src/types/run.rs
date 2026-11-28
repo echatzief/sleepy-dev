@@ -20,6 +20,37 @@ pub enum RunStatus {
     Abandoned,
 }
 
+/// How the planner classified the change. Drives the `{type}` branch-pattern token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeType {
+    #[default]
+    Feature,
+    Bug,
+    Tc,
+}
+
+impl ChangeType {
+    /// The token substituted into `{type}` in a branch pattern.
+    pub fn branch_token(self) -> &'static str {
+        match self {
+            ChangeType::Feature => "feature",
+            ChangeType::Bug => "bug",
+            ChangeType::Tc => "tc",
+        }
+    }
+
+    /// Lenient parse of a planner-written type label; `None` when unrecognised.
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "feature" | "feat" => Some(Self::Feature),
+            "bug" | "fix" => Some(Self::Bug),
+            "tc" | "chore" | "refactor" | "tech-core" => Some(Self::Tc),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunOverrides {
@@ -69,6 +100,7 @@ pub struct Run {
     pub base_branch: String,
     pub base_sha: Option<String>,
     pub branch: String,
+    pub change_type: ChangeType,
     pub workspace_path: Option<String>,
     pub overrides: RunOverrides,
     pub review_pass: u32,

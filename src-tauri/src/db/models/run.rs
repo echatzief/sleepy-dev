@@ -8,6 +8,8 @@ use crate::types::*;
 pub struct RunPatch {
     pub status: Option<RunStatus>,
     pub error: Option<Option<String>>,
+    pub branch: Option<String>,
+    pub change_type: Option<ChangeType>,
     pub base_sha: Option<String>,
     pub workspace_path: Option<Option<String>>,
     pub image: Option<String>,
@@ -21,7 +23,8 @@ pub struct RunPatch {
 pub(crate) const RUN_SELECT: &str = "SELECT r.id, r.repo_id, p.name, r.title, r.prompt, r.status, r.base_branch, r.base_sha, r.branch,
         r.workspace_path, r.overrides_json, r.review_pass, r.pr_title, r.pr_body, r.pr_draft, r.pr_url, r.error,
         r.created_at, r.updated_at,
-        COALESCE(u.input, 0), COALESCE(u.output, 0), COALESCE(u.cache_read, 0), COALESCE(u.cache_write, 0), COALESCE(u.cost, 0)
+        COALESCE(u.input, 0), COALESCE(u.output, 0), COALESCE(u.cache_read, 0), COALESCE(u.cache_write, 0), COALESCE(u.cost, 0),
+        r.change_type
     FROM runs r JOIN repos p ON p.id = r.repo_id
     LEFT JOIN (SELECT run_id, SUM(input) AS input, SUM(output) AS output, SUM(cache_read) AS cache_read,
                       SUM(cache_write) AS cache_write, SUM(cost) AS cost
@@ -38,6 +41,7 @@ pub(crate) fn run_row(r: &Row) -> rusqlite::Result<Run> {
         base_branch: r.get(6)?,
         base_sha: r.get(7)?,
         branch: r.get(8)?,
+        change_type: dec(&r.get::<_, String>(24)?)?,
         workspace_path: r.get(9)?,
         overrides: json_col(&r.get::<_, String>(10)?)?,
         review_pass: r.get(11)?,

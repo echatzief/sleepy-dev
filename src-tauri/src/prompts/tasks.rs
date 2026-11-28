@@ -4,6 +4,7 @@ use crate::runtime::CONTAINER_ARTIFACTS;
 use crate::types::{ChangeFeedback, DiffSide, Finding, FindingStatus, Severity, ValidationResult};
 
 pub const PLAN_FILE: &str = "plan.md";
+pub const CHANGE_TYPE_FILE: &str = "change-type.txt";
 pub const IMPLEMENTATION_SUMMARY_FILE: &str = "implementation-summary.md";
 pub const VALIDATION_COMMANDS_FILE: &str = "validation-commands.json";
 pub const PR_FILE: &str = "pr.json";
@@ -103,7 +104,7 @@ pub fn planner_task(run: &RunContext, input: &PlannerInput) -> String {
     m.push_str("Do not modify repository files.\n\n");
     let _ = write!(
         m,
-        "## Output contract (required)\n\nWrite the complete plan as Markdown to `{CONTAINER_ARTIFACTS}/{PLAN_FILE}` (overwrite it if it exists). The pipeline reads only this file; your chat reply is not used.\n"
+        "## Output contract (required)\n\nWrite the complete plan as Markdown to `{CONTAINER_ARTIFACTS}/{PLAN_FILE}` (overwrite it if it exists). Also classify the change by writing a single word — `feature`, `bug`, or `tc` (tech core: refactor, tooling, chore) — to `{CONTAINER_ARTIFACTS}/{CHANGE_TYPE_FILE}`. The pipeline reads only these files; your chat reply is not used.\n"
     );
     m
 }
