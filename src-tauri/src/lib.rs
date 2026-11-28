@@ -103,6 +103,7 @@ pub fn run() {
             commands::retry_stage,
             commands::abandon_run,
             commands::delete_run_workspace,
+            commands::delete_run,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

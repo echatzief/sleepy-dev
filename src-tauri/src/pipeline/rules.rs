@@ -15,6 +15,7 @@ pub enum Action {
     RetryStage,
     Abandon,
     DeleteWorkspace,
+    DeleteRun,
 }
 
 impl Action {
@@ -31,6 +32,7 @@ impl Action {
             Action::RetryStage => "retry the stage",
             Action::Abandon => "abandon the run",
             Action::DeleteWorkspace => "delete the workspace",
+            Action::DeleteRun => "delete the run",
         }
     }
 }
@@ -58,6 +60,7 @@ pub fn allowed(action: Action, status: RunStatus) -> bool {
         Action::RetryStage => status == Failed,
         Action::Abandon => !matches!(status, Completed | Abandoned),
         Action::DeleteWorkspace => matches!(status, Completed | Failed | Abandoned),
+        Action::DeleteRun => matches!(status, Completed | Abandoned),
     }
 }
 
@@ -215,4 +218,30 @@ fn validate_branch_name(name: &str) -> Result<()> {
         bail!("`{name}` is not a valid git branch name");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delete_run_only_for_completed_or_abandoned() {
+        use RunStatus::*;
+        for status in [Completed, Abandoned] {
+            assert!(allowed(Action::DeleteRun, status), "{status:?}");
+        }
+        for status in [
+            Planning,
+            AwaitingPlanReview,
+            Implementing,
+            Reviewing,
+            AwaitingChangeReview,
+            WritingPr,
+            AwaitingPrApproval,
+            Pushing,
+            Failed,
+        ] {
+            assert!(!allowed(Action::DeleteRun, status), "{status:?}");
+        }
+    }
 }

@@ -521,6 +521,19 @@ impl Orchestrator {
         Ok(())
     }
 
+    /// Permanently delete a finished run: its workspace, network and `runs/<id>/` files first,
+    /// then the DB row (child rows cascade). Files go first so a failure leaves the run
+    /// visible and retryable.
+    pub async fn delete_run(&self, run_id: &str) -> Result<()> {
+        let run = self.db.get_run(run_id).await?;
+        rules::check(Action::DeleteRun, &run)?;
+        if self.is_active(run_id) {
+            bail!("the run is still stopping; try again in a moment");
+        }
+        self.purge_run_files(&run).await?;
+        self.db.delete_run(run_id).await
+    }
+
     pub async fn get_diff(&self, run_id: &str) -> Result<Vec<FileDiff>> {
         let run = self.db.get_run(run_id).await?;
         let (Some(ws), Some(base)) = (&run.workspace_path, &run.base_sha) else {
