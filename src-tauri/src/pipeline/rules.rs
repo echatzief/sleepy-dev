@@ -190,8 +190,8 @@ pub fn branch_name(pattern: &str, id: &str, slug: &str, change_type: &str) -> Re
 }
 
 pub fn validate_branch_pattern(pattern: &str) -> Result<()> {
-    if !pattern.contains("{id}") {
-        bail!("branch pattern `{pattern}` must contain {{id}}");
+    if !pattern.contains("{id}") && !pattern.contains("{slug}") {
+        bail!("branch pattern `{pattern}` must contain {{id}} or {{slug}}");
     }
     branch_name(pattern, "abc123", "slug", "feature").map(|_| ())
 }
