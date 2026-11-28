@@ -48,6 +48,13 @@ export async function loadRuns() {
   runs.loaded = true;
 }
 
+/** Permanently delete a finished run and drop it from the local stores. */
+export async function deleteRun(id: RunId) {
+  await api.deleteRun(id);
+  runs.list = runs.list.filter((r) => r.id !== id);
+  delete draftComments[id];
+}
+
 export async function loadRepos() {
   repos.list = await api.listRepos();
   repos.loaded = true;

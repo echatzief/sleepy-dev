@@ -1,8 +1,10 @@
 <script lang="ts">
   import { openPath, openUrl } from "@tauri-apps/plugin-opener";
+  import { goto } from "$app/navigation";
   import { api } from "$lib/api";
   import { confirmAction } from "$lib/confirm";
   import { absTime, ago, cost, isTerminal, isWorking, tokens, usageTitle } from "$lib/format";
+  import { deleteRun as deleteRunFromStore } from "$lib/stores.svelte";
   import { toast } from "$lib/toast.svelte";
   import type { Run } from "$lib/types";
   import StatusBadge from "../StatusBadge.svelte";
@@ -12,13 +14,15 @@
   let busy = $state(false);
   let showPrompt = $state(false);
 
-  async function act(fn: () => Promise<unknown>, done?: string) {
+  async function act(fn: () => Promise<unknown>, done?: string): Promise<boolean> {
     busy = true;
     try {
       await fn();
       if (done) toast(done, "success");
+      return true;
     } catch {
       // toasted by the api wrapper
+      return false;
     } finally {
       busy = false;
     }
@@ -36,6 +40,15 @@
   async function deleteWorkspace() {
     const ok = await confirmAction("Delete this run's workspace? History, logs and artifacts are kept.", "Delete workspace", true);
     if (ok) await act(() => api.deleteRunWorkspace(run.id), "Workspace deleted");
+  }
+
+  async function deleteRun() {
+    const ok = await confirmAction(
+      `Delete "${run.title}"? Its workspace, logs, plan history, findings and artifacts are permanently removed. Branches and pull requests are not touched.`,
+      "Delete run",
+      true,
+    );
+    if (ok && (await act(() => deleteRunFromStore(run.id), "Run deleted"))) await goto("/");
   }
 
   async function openWorkspace() {
@@ -70,6 +83,9 @@
     {/if}
     {#if canDeleteWorkspace}
       <button class="small danger" onclick={deleteWorkspace} disabled={busy}>Delete workspace</button>
+    {/if}
+    {#if isTerminal(run.status)}
+      <button class="small danger" onclick={deleteRun} disabled={busy}>Delete run</button>
     {/if}
     {#if !isTerminal(run.status)}
       <button class="small danger" onclick={abandon} disabled={busy}>Abandon</button>

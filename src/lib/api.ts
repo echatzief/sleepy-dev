@@ -89,6 +89,7 @@ export const api = {
   retryStage: (runId: RunId) => call<void>("retry_stage", { runId }),
   abandonRun: (runId: RunId) => call<void>("abandon_run", { runId }),
   deleteRunWorkspace: (runId: RunId) => call<void>("delete_run_workspace", { runId }),
+  deleteRun: (runId: RunId) => call<void>("delete_run", { runId }),
 };
 
 export function onRunUpdated(handler: (run: Run) => void): Promise<UnlistenFn> {

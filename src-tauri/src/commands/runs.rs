@@ -26,6 +26,11 @@ pub async fn abandon_run(state: State<'_, AppState>, run_id: RunId) -> CmdResult
 }
 
 #[tauri::command]
+pub async fn delete_run(state: State<'_, AppState>, run_id: RunId) -> CmdResult<()> {
+    state.orchestrator.delete_run(&run_id).await.map_err(err)
+}
+
+#[tauri::command]
 pub async fn delete_run_workspace(state: State<'_, AppState>, run_id: RunId) -> CmdResult<()> {
     state
         .orchestrator
