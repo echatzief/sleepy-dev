@@ -1,12 +1,16 @@
 <script lang="ts">
+  import { CircleCheck, CircleX, Info, X } from "@lucide/svelte";
   import { dismiss, toasts } from "$lib/toast.svelte";
 </script>
 
 <div class="toasts">
   {#each toasts as t (t.id)}
-    <div class="toast {t.kind}" role="status">
+    <div class="toast {t.kind} fade-in" role="status">
+      <span class="kind">
+        {#if t.kind === "error"}<CircleX size={15} />{:else if t.kind === "success"}<CircleCheck size={15} />{:else}<Info size={15} />{/if}
+      </span>
       <span class="msg">{t.message}</span>
-      <button class="ghost small" onclick={() => dismiss(t.id)} aria-label="Dismiss">✕</button>
+      <button class="icon-btn small" onclick={() => dismiss(t.id)} aria-label="Dismiss"><X size={13} /></button>
     </div>
   {/each}
 </div>
@@ -26,24 +30,26 @@
     display: flex;
     align-items: flex-start;
     gap: 8px;
-    padding: 9px 10px 9px 12px;
+    padding: 10px 8px 10px 12px;
     border-radius: var(--radius);
-    background: var(--bg-elev-2);
+    background: var(--bg-elev);
     border: 1px solid var(--border-strong);
-    border-left-width: 3px;
     box-shadow: var(--shadow-lg);
   }
-  .toast.error {
-    border-left-color: var(--err);
+  .kind {
+    display: inline-flex;
+    margin-top: 2px;
+    color: var(--info);
   }
-  .toast.success {
-    border-left-color: var(--ok);
+  .error .kind {
+    color: var(--err);
   }
-  .toast.info {
-    border-left-color: var(--accent);
+  .success .kind {
+    color: var(--ok);
   }
   .msg {
     flex: 1;
+    padding-top: 3px;
     white-space: pre-wrap;
     word-break: break-word;
   }
