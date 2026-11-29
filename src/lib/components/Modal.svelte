@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { X } from "@lucide/svelte";
 
   let {
     title,
@@ -21,7 +22,7 @@
     <div class="card-head">
       <h2>{title}</h2>
       <span class="spacer"></span>
-      <button class="ghost small" onclick={onclose} aria-label="Close">✕</button>
+      <button class="icon-btn small" onclick={onclose} aria-label="Close"><X size={15} /></button>
     </div>
     <div class="body">{@render children()}</div>
     {#if footer}
@@ -39,16 +40,30 @@
     align-items: center;
     justify-content: center;
     z-index: 500;
+    animation: fade-in-plain var(--dur) var(--ease) both;
   }
   .modal {
+    animation: modal-in var(--dur) var(--ease) both;
+    border-radius: var(--radius-lg);
     max-width: calc(100vw - 48px);
     max-height: calc(100vh - 48px);
     display: flex;
     flex-direction: column;
     box-shadow: var(--shadow-lg);
   }
+  @keyframes modal-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px) scale(0.98);
+    }
+  }
+  @keyframes fade-in-plain {
+    from {
+      opacity: 0;
+    }
+  }
   .body {
-    padding: 14px;
+    padding: 18px;
     overflow: auto;
     display: flex;
     flex-direction: column;
@@ -58,7 +73,7 @@
     display: flex;
     justify-content: flex-end;
     gap: 8px;
-    padding: 10px 14px;
+    padding: 12px 18px;
     border-top: 1px solid var(--border);
   }
 </style>

@@ -6,6 +6,9 @@
   import ListEditor from "$lib/components/ListEditor.svelte";
   import PromptEditor from "$lib/components/PromptEditor.svelte";
   import RoleModelsEditor from "$lib/components/RoleModelsEditor.svelte";
+  import SaveBar from "$lib/components/SaveBar.svelte";
+  import SettingRow from "$lib/components/SettingRow.svelte";
+  import { ChevronRight, Plus, ScrollText, Settings2, Trash2 } from "@lucide/svelte";
   import { absTime } from "$lib/format";
   import { hosts, loadModels, loadRepos, loadRuns, repos, settings } from "$lib/stores.svelte";
   import { toast } from "$lib/toast.svelte";
@@ -91,193 +94,201 @@
   {#if !repo}
     <div class="empty">{repos.loaded ? "Repo not found." : "Loading…"}</div>
   {:else}
+    <div class="crumbs"><a href="/repos">Repos</a><ChevronRight size={12} /><span>{repo.name}</span></div>
     <div class="page-header">
-      <a href="/repos" class="dim">Repos</a>
-      <span class="faint">/</span>
-      <h1>{repo.name}</h1>
-      <span class="pill">{repo.kind}</span>
-      <span class="spacer"></span>
-      <a href="/new?repo={repo.id}"><button class="primary">New run</button></a>
-    </div>
-
-    <div class="info card">
-      <div><span class="k">Location</span><span class="mono">{repo.localPath ?? repo.remoteUrl}</span></div>
-      {#if repo.kind === "local" && repo.remoteUrl}
-        <div><span class="k">Remote</span><span class="mono">{repo.remoteUrl}</span></div>
-      {/if}
-      <div><span class="k">Default branch</span><span class="mono">{repo.defaultBranch}</span></div>
-      <div>
-        <span class="k">Host account</span>
-        <select
-          value={repo.hostAccountId == null ? "" : String(repo.hostAccountId)}
-          disabled={savingHost}
-          onchange={(e) => changeHost(e.currentTarget)}
-        >
-          {#if repo.kind === "local" || repo.hostAccountId == null}
-            <option value="">{repo.kind === "local" ? "none — PRs cannot be opened" : "choose an account"}</option>
-          {/if}
-          {#if hostMissing}
-            <option value={String(repo.hostAccountId)}>account {repo.hostAccountId} (missing)</option>
-          {/if}
-          {#each hosts.list as h (h.id)}
-            <option value={String(h.id)}>{h.label} ({h.username})</option>
-          {/each}
-        </select>
+      <span class="avatar">{repo.name.slice(0, 1).toUpperCase()}</span>
+      <div class="title">
+        <h1>{repo.name}</h1>
+        <div class="subtitle mono truncate">{repo.localPath ?? repo.remoteUrl}</div>
       </div>
-      <div><span class="k">Added</span><span>{absTime(repo.createdAt)}</span></div>
+      <span class="spacer"></span>
+      <a href="/new?repo={repo.id}"><button class="primary"><Plus size={15} strokeWidth={2.4} /> New run</button></a>
     </div>
 
     <div class="tabs bar">
-      <button class:active={tab === "settings"} onclick={() => (tab = "settings")}>Settings</button>
-      <button class:active={tab === "prompts"} onclick={() => (tab = "prompts")}>Prompts</button>
+      <button class:active={tab === "settings"} onclick={() => (tab = "settings")}><Settings2 size={14} /> Settings</button>
+      <button class:active={tab === "prompts"} onclick={() => (tab = "prompts")}><ScrollText size={14} /> Prompts</button>
     </div>
 
     {#if tab === "settings" && draft}
       <div class="sections">
+        <div class="group-label">General</div>
         <section class="card">
-          <div class="card-head"><h3>Role models</h3><span class="faint small">override the global defaults</span></div>
-          <div class="card-body">
-            <RoleModelsEditor bind:roles={draft.roles} nullable inherited={settings.value?.roles} />
-          </div>
-        </section>
-
-        <section class="card">
-          <div class="card-head"><h3>Pipeline</h3></div>
-          <div class="card-body grid-3">
-            <label class="field">
-              <span class="label">Branch pattern</span>
-              <input
-                type="text"
-                class="mono"
-                value={draft.branchPattern ?? ""}
-                oninput={(e) => draft && (draft.branchPattern = e.currentTarget.value || null)}
-                placeholder={settings.value?.branchPattern ?? "inherit"}
-              />
-              <span class="hint">Empty = global. Placeholders <code>{"{type}"}</code>, <code>{"{slug}"}</code>, <code>{"{id}"}</code></span>
-            </label>
-            <label class="field">
-              <span class="label">Review max passes</span>
-              <input
-                type="number"
-                min="1"
-                value={draft.reviewMaxPasses ?? ""}
-                oninput={(e) => draft && (draft.reviewMaxPasses = numOrNull(e.currentTarget.value))}
-                placeholder={`inherit (${settings.value?.reviewMaxPasses ?? "?"})`}
-              />
-            </label>
-            <div class="field">
-              <label class="row label">
-                <input type="checkbox" checked={!!draft.resources} onchange={(e) => toggleResources(e.currentTarget.checked)} />
-                Override resources
-              </label>
-              {#if draft.resources}
-                <div class="row">
-                  <input type="number" min="0.5" step="0.5" bind:value={draft.resources.cpus} title="CPUs" class="w" />
-                  <span class="faint small">CPUs</span>
-                  <input type="number" min="512" step="256" bind:value={draft.resources.memoryMb} title="Memory (MB)" class="w" />
-                  <span class="faint small">MB</span>
-                </div>
-              {:else}
-                <span class="hint">
-                  Global: {settings.value?.resources.cpus ?? "?"} CPUs, {settings.value?.resources.memoryMb ?? "?"} MB
-                </span>
+          <SettingRow label="Kind" hint={repo.kind === "local" ? "A local git checkout." : "Cloned from a remote."}>
+            <span class="pill">{repo.kind}</span>
+          </SettingRow>
+          {#if repo.kind === "local" && repo.remoteUrl}
+            <SettingRow label="Remote"><span class="mono small dim value">{repo.remoteUrl}</span></SettingRow>
+          {/if}
+          <SettingRow label="Default branch"><span class="mono small dim">{repo.defaultBranch}</span></SettingRow>
+          <SettingRow
+            label="Host account"
+            hint={repo.kind === "local" && repo.hostAccountId == null ? "Needed to open pull requests." : "Used to push and open pull requests."}
+          >
+            <select
+              value={repo.hostAccountId == null ? "" : String(repo.hostAccountId)}
+              disabled={savingHost}
+              onchange={(e) => changeHost(e.currentTarget)}
+            >
+              {#if repo.kind === "local" || repo.hostAccountId == null}
+                <option value="">{repo.kind === "local" ? "None — PRs cannot be opened" : "Choose an account"}</option>
               {/if}
-            </div>
-          </div>
+              {#if hostMissing}
+                <option value={String(repo.hostAccountId)}>account {repo.hostAccountId} (missing)</option>
+              {/if}
+              {#each hosts.list as h (h.id)}
+                <option value={String(h.id)}>{h.label} ({h.username})</option>
+              {/each}
+            </select>
+          </SettingRow>
+          <SettingRow label="Added"><span class="small dim">{absTime(repo.createdAt)}</span></SettingRow>
+        </section>
+
+        <div class="group-label">Role models <span class="faint">— override the global defaults</span></div>
+        <section class="card pad">
+          <RoleModelsEditor bind:roles={draft.roles} nullable inherited={settings.value?.roles} />
+        </section>
+
+        <div class="group-label">Pipeline</div>
+        <section class="card">
+          <SettingRow label="Branch pattern">
+            {#snippet hint()}Empty = global. Placeholders <code>{"{type}"}</code>, <code>{"{slug}"}</code>, <code>{"{id}"}</code>{/snippet}
+            <input
+              type="text"
+              class="mono"
+              value={draft.branchPattern ?? ""}
+              oninput={(e) => draft && (draft.branchPattern = e.currentTarget.value || null)}
+              placeholder={settings.value?.branchPattern ?? "inherit"}
+            />
+          </SettingRow>
+          <SettingRow label="Review max passes" hint="Empty = global.">
+            <input
+              type="number"
+              min="1"
+              value={draft.reviewMaxPasses ?? ""}
+              oninput={(e) => draft && (draft.reviewMaxPasses = numOrNull(e.currentTarget.value))}
+              placeholder={`inherit (${settings.value?.reviewMaxPasses ?? "?"})`}
+            />
+          </SettingRow>
+          <SettingRow
+            label="Override resources"
+            hint={draft.resources
+              ? "CPUs and memory (MB) per container."
+              : `Global: ${settings.value?.resources.cpus ?? "?"} CPUs, ${settings.value?.resources.memoryMb ?? "?"} MB`}
+          >
+            {#if draft.resources}
+              <input type="number" min="0.5" step="0.5" bind:value={draft.resources.cpus} title="CPUs" class="w" />
+              <input type="number" min="512" step="256" bind:value={draft.resources.memoryMb} title="Memory (MB)" class="w" />
+            {/if}
+            <input type="checkbox" checked={!!draft.resources} onchange={(e) => toggleResources(e.currentTarget.checked)} />
+          </SettingRow>
         </section>
 
         <section class="card">
-          <div class="card-head">
-            <h3>Validation commands</h3>
-            <span class="faint small">run in the agent container after the implementer and each reviewer pass</span>
-          </div>
-          <div class="card-body">
+          <SettingRow label="Validation commands" stacked>
+            {#snippet hint()}
+              Run in the agent container after the implementer and each reviewer pass. Merged with
+              <code>[validation] commands</code> from <code>.sleepy-dev/config.toml</code>; if none are configured, agents report
+              the commands they ran.
+            {/snippet}
             <ListEditor bind:items={draft.validationCommands} placeholder="pnpm test" />
-            <p class="hint">
-              Merged with <code>[validation] commands</code> from <code>.sleepy-dev/config.toml</code>. If none are
-              configured, agents report the commands they ran.
-            </p>
-          </div>
-        </section>
-
-        <section class="card">
-          <div class="card-head">
-            <h3>Extra network allowlist</h3>
-            <span class="faint small">added to the global allowlist</span>
-          </div>
-          <div class="card-body">
+          </SettingRow>
+          <SettingRow label="Extra network allowlist" hint="Added to the global allowlist." stacked>
             <ListEditor bind:items={draft.allowlist} placeholder="pypi.org" />
-          </div>
+          </SettingRow>
         </section>
 
-        <div class="row savebar">
-          <button class="primary" onclick={save} disabled={!dirty || saving}>{saving ? "Saving…" : "Save settings"}</button>
-          <button disabled={!dirty} onclick={() => (draft = structuredClone($state.snapshot(repo.settings)))}>Discard</button>
-          <span class="spacer"></span>
-          <button class="danger" onclick={remove}>Delete repo</button>
-        </div>
+        <div class="group-label danger-label">Danger zone</div>
+        <section class="card danger-card">
+          <SettingRow label="Delete repo" hint="Removes its runs, workspaces and repo prompts. The repository itself is not touched.">
+            <button class="danger" onclick={remove}><Trash2 size={14} /> Delete repo</button>
+          </SettingRow>
+        </section>
+
+        {#if dirty}
+          <SaveBar {saving} onsave={save} ondiscard={() => (draft = structuredClone($state.snapshot(repo.settings)))} />
+        {/if}
       </div>
     {:else if tab === "prompts"}
-      <section class="card">
-        <div class="card-body">
-          {#key repo.id}
-            <PromptEditor scope="repo" repoId={repo.id} />
-          {/key}
-        </div>
+      <section class="card pad">
+        {#key repo.id}
+          <PromptEditor scope="repo" repoId={repo.id} />
+        {/key}
       </section>
     {/if}
   {/if}
 </div>
 
 <style>
-  .info {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px 20px;
-    padding: 10px 14px;
-    margin-bottom: 14px;
+  .page {
+    max-width: 880px;
   }
-  .info > div {
+  .crumbs {
     display: flex;
-    gap: 10px;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--text-faint);
+    margin-bottom: 10px;
+  }
+  .crumbs a {
+    color: var(--text-faint);
+  }
+  .avatar {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    flex-shrink: 0;
+    font-size: 17px;
+    font-weight: 600;
+    color: var(--accent);
+    background: var(--accent-bg);
+  }
+  .title {
     min-width: 0;
   }
-  .info .mono {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .k {
-    color: var(--text-faint);
-    width: 100px;
-    flex-shrink: 0;
+  .subtitle {
+    font-size: 12px;
   }
   .bar {
     padding: 0;
-    margin-bottom: 14px;
+    margin-bottom: 20px;
+  }
+  .bar > button {
+    gap: 6px;
   }
   .sections {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 12px;
   }
-  .savebar {
-    position: sticky;
-    bottom: 0;
-    padding: 10px 0;
-    background: var(--bg);
+  .group-label {
+    margin-top: 10px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-dim);
   }
-  .hint {
-    font-size: 11px;
-    color: var(--text-faint);
-    margin: 8px 0 0;
+  .group-label:first-child {
+    margin-top: 0;
+  }
+  .danger-label {
+    color: var(--err);
+  }
+  .danger-card {
+    border-color: var(--err-border);
+  }
+  .pad {
+    padding: 16px 18px;
+  }
+  .value {
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .w {
-    width: 80px;
-  }
-  label.row.label {
-    font-size: 12px;
-    color: var(--text-dim);
-    font-weight: 500;
+    width: 90px !important;
   }
 </style>

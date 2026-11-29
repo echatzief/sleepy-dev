@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { X } from "@lucide/svelte";
   let {
     items = $bindable(),
     placeholder = "",
@@ -27,7 +28,7 @@
   {#each items as item, i (i)}
     <div class="item">
       <input type="text" class:mono value={item} oninput={(e) => update(i, e.currentTarget.value)} />
-      <button class="ghost small" onclick={() => remove(i)} aria-label="Remove">✕</button>
+      <button class="icon-btn small" onclick={() => remove(i)} aria-label="Remove"><X size={13} /></button>
     </div>
   {/each}
   <div class="item">

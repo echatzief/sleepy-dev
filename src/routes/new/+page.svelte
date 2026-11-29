@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ArrowUp, ChevronRight, FolderGit2, GitBranch, LoaderCircle, SlidersHorizontal } from "@lucide/svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { api } from "$lib/api";
@@ -21,8 +22,9 @@
   let baseBranch = $state("");
   let title = $state("");
   let prompt = $state("");
-  let showOverrides = $state(false);
+  let showAdvanced = $state(false);
   let creating = $state(false);
+  let textarea = $state<HTMLTextAreaElement>();
   let overrides = $state<RunOverrides>({
     roles: { planner: null, implementer: null, reviewer: null, prWriter: null },
     prompts: { planner: null, implementer: null, reviewer: null, prWriter: null },
@@ -58,6 +60,14 @@
       .finally(() => (branchesLoading = false));
   });
 
+  // Auto-grow the prompt box with its content.
+  $effect(() => {
+    void prompt;
+    if (!textarea) return;
+    textarea.style.height = "auto";
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 520)}px`;
+  });
+
   const inherited = $derived.by(() => {
     const g = settings.value?.roles;
     const r = repo?.settings.roles;
@@ -69,7 +79,8 @@
   const overrideCount = $derived(
     Object.values(overrides.roles).filter(Boolean).length +
       Object.values(overrides.prompts).filter((p) => p?.trim()).length +
-      (overrides.reviewMaxPasses !== null ? 1 : 0),
+      (overrides.reviewMaxPasses !== null ? 1 : 0) +
+      (title.trim() ? 1 : 0),
   );
 
   const canCreate = $derived(!!repoId && !!baseBranch.trim() && !!prompt.trim() && !creating);
@@ -103,31 +114,42 @@
   }
 </script>
 
-<div class="page">
-  <div class="page-header">
-    <h1>New run</h1>
-  </div>
-
+<div class="composer-page">
   {#if repos.loaded && repos.list.length === 0}
-    <div class="card empty">
-      <p>Add a repository first.</p>
-      <a href="/repos"><button class="primary">Go to Repos</button></a>
+    <div class="intro">
+      <h1>Add a repository first</h1>
+      <p class="dim">Runs work on one of your repositories. Add a local checkout or a remote to get started.</p>
+      <a href="/repos"><button class="primary"><FolderGit2 size={15} /> Go to Repos</button></a>
     </div>
   {:else}
-    <div class="form col">
-      <div class="grid-2">
-        <label class="field">
-          <span class="label">Repository</span>
+    <div class="intro">
+      <h1>What should the agent build?</h1>
+      <p class="dim">The planner starts right away — you review the plan before any code is written.</p>
+    </div>
+
+    <div class="composer">
+      <!-- svelte-ignore a11y_autofocus -->
+      <textarea
+        bind:this={textarea}
+        bind:value={prompt}
+        {onkeydown}
+        rows="4"
+        autofocus
+        placeholder="Describe the change you want — the more context, the better the plan…"
+      ></textarea>
+      <div class="bar">
+        <label class="chip" title="Repository">
+          <FolderGit2 size={14} />
           <select bind:value={repoId}>
             {#each repos.list as r (r.id)}
-              <option value={r.id}>{r.name} ({r.kind})</option>
+              <option value={r.id}>{r.name}</option>
             {/each}
           </select>
         </label>
-        <label class="field">
-          <span class="label">Base branch</span>
+        <label class="chip" title="Base branch">
+          {#if branchesLoading}<LoaderCircle size={14} class="spin" />{:else}<GitBranch size={14} />{/if}
           {#if branches}
-            <select bind:value={baseBranch}>
+            <select bind:value={baseBranch} class="mono">
               {#each branches.branches as b (b)}
                 <option value={b}>{b}{b === branches.defaultBranch ? " (default)" : ""}</option>
               {/each}
@@ -137,98 +159,195 @@
               type="text"
               class="mono"
               bind:value={baseBranch}
-              placeholder={branchesLoading ? "Loading branches…" : repo?.defaultBranch ?? "main"}
+              placeholder={branchesLoading ? "Loading…" : (repo?.defaultBranch ?? "main")}
             />
           {/if}
         </label>
-      </div>
-
-      <label class="field">
-        <span class="label">Title (optional)</span>
-        <input type="text" bind:value={title} placeholder="Derived from the prompt" />
-      </label>
-
-      <label class="field">
-        <span class="label">Prompt</span>
-        <textarea rows="12" bind:value={prompt} {onkeydown} placeholder="Describe the change you want…"></textarea>
-        <span class="hint">⌘↩ to start</span>
-      </label>
-
-      <div class="card">
-        <button class="overrides-head" onclick={() => (showOverrides = !showOverrides)}>
-          <span>{showOverrides ? "▾" : "▸"}</span>
-          <span>Per-run overrides</span>
-          {#if overrideCount > 0}<span class="pill working">{overrideCount} set</span>{/if}
-          <span class="faint small">models, thinking, system prompts, review passes</span>
+        <button class="chip ghost-chip" class:on={showAdvanced} onclick={() => (showAdvanced = !showAdvanced)}>
+          <SlidersHorizontal size={14} />
+          Advanced
+          {#if overrideCount > 0}<span class="pill accent">{overrideCount}</span>{/if}
         </button>
-        {#if showOverrides}
-          <div class="card-body col overrides">
-            <div class="field">
-              <span class="label">Models & thinking</span>
-              <RoleModelsEditor bind:roles={overrides.roles} nullable {inherited} />
-            </div>
-            <label class="field passes">
-              <span class="label">Review max passes</span>
-              <input
-                type="number"
-                min="1"
-                value={overrides.reviewMaxPasses ?? ""}
-                oninput={(e) => {
-                  const n = parseInt(e.currentTarget.value, 10);
-                  overrides.reviewMaxPasses = Number.isFinite(n) ? n : null;
-                }}
-                placeholder={inheritedPasses ? `inherit (${inheritedPasses})` : "inherit"}
-              />
-            </label>
-            <div class="field">
-              <span class="label">System prompt overrides</span>
-              <span class="hint">Empty = inherit (repo file → repo prompt → global prompt).</span>
-              {#each PROMPT_KEYS as { key, label } (key)}
-                <details class="prompt">
-                  <summary>
-                    {label}
-                    {#if overrides.prompts[key]?.trim()}<span class="pill working">override</span>{/if}
-                  </summary>
-                  <textarea
-                    class="code"
-                    rows="8"
-                    value={overrides.prompts[key] ?? ""}
-                    oninput={(e) => (overrides.prompts[key] = e.currentTarget.value || null)}
-                    placeholder="Inherit"
-                  ></textarea>
-                </details>
-              {/each}
-            </div>
-          </div>
-        {/if}
-      </div>
-
-      <div class="row">
-        <button class="primary" disabled={!canCreate} onclick={create}>{creating ? "Starting…" : "Start run"}</button>
-        <span class="faint small">The planner starts right away; you review the plan before any code is written.</span>
+        <span class="spacer"></span>
+        <span class="faint small hint"><kbd>⌘</kbd> <kbd>↵</kbd></span>
+        <button class="primary start" disabled={!canCreate} onclick={create} title="Start run (⌘↵)">
+          {#if creating}<LoaderCircle size={15} class="spin" />{:else}<ArrowUp size={15} strokeWidth={2.5} />{/if}
+          Start run
+        </button>
       </div>
     </div>
+
+    {#if showAdvanced}
+      <div class="advanced fade-in">
+        <label class="field">
+          <span class="label">Title</span>
+          <input type="text" bind:value={title} placeholder="Derived from the prompt" />
+        </label>
+        <div class="field">
+          <span class="label">Models & thinking</span>
+          <RoleModelsEditor bind:roles={overrides.roles} nullable {inherited} />
+        </div>
+        <label class="field passes">
+          <span class="label">Review max passes</span>
+          <input
+            type="number"
+            min="1"
+            value={overrides.reviewMaxPasses ?? ""}
+            oninput={(e) => {
+              const n = parseInt(e.currentTarget.value, 10);
+              overrides.reviewMaxPasses = Number.isFinite(n) ? n : null;
+            }}
+            placeholder={inheritedPasses ? `inherit (${inheritedPasses})` : "inherit"}
+          />
+        </label>
+        <div class="field">
+          <span class="label">System prompt overrides</span>
+          <span class="hint">Empty = inherit (repo file → repo prompt → global prompt).</span>
+          {#each PROMPT_KEYS as { key, label } (key)}
+            <details class="prompt">
+              <summary>
+                <ChevronRight size={13} class="chev" />
+                {label}
+                {#if overrides.prompts[key]?.trim()}<span class="pill accent">override</span>{/if}
+              </summary>
+              <textarea
+                class="code"
+                rows="8"
+                value={overrides.prompts[key] ?? ""}
+                oninput={(e) => (overrides.prompts[key] = e.currentTarget.value || null)}
+                placeholder="Inherit"
+              ></textarea>
+            </details>
+          {/each}
+        </div>
+      </div>
+    {/if}
   {/if}
 </div>
 
 <style>
-  .form {
-    gap: 14px;
-    max-width: 860px;
+  .composer-page {
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 12vh 24px 64px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
   }
-  .overrides-head {
-    width: 100%;
-    background: none;
-    border: none;
-    padding: 9px 12px;
+  .intro {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
     gap: 8px;
+    text-align: center;
   }
-  .overrides-head:hover:not(:disabled) {
-    background: var(--bg-hover);
+  .intro h1 {
+    font-size: 26px;
+    letter-spacing: -0.025em;
   }
-  .overrides {
-    border-top: 1px solid var(--border);
-    gap: 14px;
+  .intro p {
+    margin: 0 0 8px;
+  }
+  .composer {
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    background: var(--bg-elev);
+    box-shadow: var(--shadow-md);
+    transition:
+      border-color var(--dur-fast) var(--ease),
+      box-shadow var(--dur-fast) var(--ease);
+  }
+  .composer:focus-within {
+    border-color: var(--accent);
+    box-shadow: var(--ring), var(--shadow-md);
+  }
+  .composer textarea {
+    display: block;
+    border: none;
+    background: transparent;
+    box-shadow: none;
+    resize: none;
+    padding: 16px 18px 8px;
+    font-size: 14.5px;
+    line-height: 1.6;
+    min-height: 120px;
+  }
+  .composer textarea:focus {
+    box-shadow: none;
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px 10px;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 4px 0 10px;
+    border-radius: var(--radius-full);
+    border: 1px solid var(--border);
+    background: var(--bg-elev-2);
+    color: var(--text-dim);
+    font-size: 12px;
+    font-weight: 500;
+    max-width: 220px;
+  }
+  .chip:hover {
+    color: var(--text);
+    border-color: var(--border-strong);
+  }
+  .chip select,
+  .chip input {
+    appearance: none;
+    border: none;
+    background: transparent;
+    box-shadow: none;
+    padding: 0 8px 0 0;
+    height: 26px;
+    font-size: 12px;
+    color: var(--text);
+    min-width: 0;
+    max-width: 170px;
+    text-overflow: ellipsis;
+    cursor: pointer;
+  }
+  .chip input {
+    width: 110px;
+    cursor: text;
+  }
+  .chip select:focus,
+  .chip input:focus {
+    box-shadow: none;
+  }
+  .ghost-chip {
+    padding: 0 10px;
+    box-shadow: none;
+  }
+  .ghost-chip.on {
+    color: var(--text);
+    border-color: var(--border-strong);
+    background: var(--bg-active);
+  }
+  .hint {
+    display: inline-flex;
+    gap: 2px;
+  }
+  .start {
+    height: 32px;
+    border-radius: var(--radius-full);
+    padding: 0 14px 0 12px;
+  }
+  .advanced {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    padding: 18px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--bg-elev);
   }
   .passes {
     max-width: 200px;
@@ -242,6 +361,17 @@
     display: flex;
     align-items: center;
     gap: 8px;
+    list-style: none;
+  }
+  .prompt summary::-webkit-details-marker {
+    display: none;
+  }
+  .prompt :global(.chev) {
+    color: var(--text-faint);
+    transition: transform var(--dur-fast) var(--ease);
+  }
+  .prompt[open] :global(.chev) {
+    transform: rotate(90deg);
   }
   .prompt textarea {
     margin-top: 8px;

@@ -248,26 +248,4 @@
     text-align: right;
     white-space: nowrap;
   }
-  .hero {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 10px;
-    padding: 56px 32px;
-    text-align: center;
-  }
-  .hero p {
-    max-width: 420px;
-    margin: 0 0 8px;
-  }
-  .hero-icon {
-    display: grid;
-    place-items: center;
-    width: 48px;
-    height: 48px;
-    border-radius: 14px;
-    color: var(--accent);
-    background: var(--accent-bg);
-    margin-bottom: 4px;
-  }
 </style>
