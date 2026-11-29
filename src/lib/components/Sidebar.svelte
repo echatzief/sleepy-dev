@@ -113,11 +113,8 @@
     width: 24px;
     height: 24px;
     border-radius: 7px;
-    color: #fff;
-    background: linear-gradient(135deg, #7c85f0 0%, #5e6ad2 55%, #4a3fb5 100%);
-    box-shadow:
-      0 1px 2px rgba(0, 0, 0, 0.2),
-      inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    color: var(--bg-sidebar);
+    background: var(--text);
   }
   .name {
     font-weight: 650;
