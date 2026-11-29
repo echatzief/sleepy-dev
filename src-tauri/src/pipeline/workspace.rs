@@ -146,12 +146,7 @@ impl Orchestrator {
                 .as_deref()
                 .context("the run has no workspace")?,
         );
-        let title = run
-            .pr_title
-            .clone()
-            .filter(|t| !t.trim().is_empty())
-            .context("the pull request has no title")?;
-        let body = run.pr_body.clone().unwrap_or_default();
+        let with_pr = run.overrides.stages.pull_request;
         let (account, remote_url) = self.push_target(&repo).await?;
         let token = host_token(account.id).await?;
         let auth = GitAuth {
@@ -173,6 +168,22 @@ impl Orchestrator {
             _ = cancel.cancelled() => return Err(anyhow!(Cancelled)),
             r = git::push(&ws, &remote_url, &run.branch, &auth) => r?,
         };
+        if !with_pr {
+            ctx.log(
+                "info",
+                format!(
+                    "pushed {}; no pull request (skipped for this run)",
+                    run.branch
+                ),
+            );
+            return Ok(Some(head));
+        }
+        let title = run
+            .pr_title
+            .clone()
+            .filter(|t| !t.trim().is_empty())
+            .context("the pull request has no title")?;
+        let body = run.pr_body.clone().unwrap_or_default();
         ctx.log(
             "info",
             format!(

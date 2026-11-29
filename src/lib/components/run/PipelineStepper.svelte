@@ -1,15 +1,22 @@
 <script lang="ts">
   import { Ban, Check, ChevronDown, Hand, LoaderCircle, X } from "@lucide/svelte";
   import { stageDuration, stageLabel } from "$lib/format";
-  import type { Id, RunStatus, Stage, StageKind } from "$lib/types";
+  import type { Id, RunStages, RunStatus, Stage, StageKind } from "$lib/types";
   import Dropdown from "../Dropdown.svelte";
 
   let {
     stages,
     runStatus,
+    runStages,
     selected,
     onselect,
-  }: { stages: Stage[]; runStatus: RunStatus; selected: Id | null; onselect: (id: Id) => void } = $props();
+  }: {
+    stages: Stage[];
+    runStatus: RunStatus;
+    runStages: RunStages;
+    selected: Id | null;
+    onselect: (id: Id) => void;
+  } = $props();
 
   const STEPS: { kind: StageKind; label: string }[] = [
     { kind: "prepare", label: "Prepare" },
@@ -21,21 +28,31 @@
   ];
 
   // The step that is blocked on the user, so it reads as "your turn" rather than finished.
-  const WAITING: Partial<Record<RunStatus, StageKind>> = {
+  const waiting = $derived<Partial<Record<RunStatus, StageKind>>>({
     awaiting_plan_review: "planner",
-    awaiting_change_review: "reviewer",
+    awaiting_change_review: runStages.reviewer ? "reviewer" : "implementer",
     awaiting_pr_approval: "pr_writer",
+  });
+
+  // Steps of a stage that the user turned off are hidden, unless they ran anyway.
+  const ENABLED: Partial<Record<StageKind, keyof RunStages>> = {
+    planner: "planner",
+    reviewer: "reviewer",
+    pr_writer: "pullRequest",
   };
 
   type NodeState = "todo" | "queued" | "running" | "succeeded" | "failed" | "cancelled" | "waiting";
 
   const nodes = $derived(
-    STEPS.map((step) => {
+    STEPS.filter((step) => {
+      const key = ENABLED[step.kind];
+      return !key || runStages[key] || stages.some((s) => s.kind === step.kind);
+    }).map((step) => {
       const list = stages.filter((s) => s.kind === step.kind).sort((a, b) => a.id - b.id);
       const latest = list[list.length - 1];
       let state: NodeState = latest?.status ?? "todo";
       if (list.some((s) => s.status === "running")) state = "running";
-      else if (WAITING[runStatus] === step.kind && state === "succeeded") state = "waiting";
+      else if (waiting[runStatus] === step.kind && state === "succeeded") state = "waiting";
       return { ...step, list, latest, state, isSelected: list.some((s) => s.id === selected) };
     }),
   );

@@ -146,6 +146,13 @@ export interface RunOverrides {
   roles: RoleModelOverrides;
   prompts: RunPromptOverrides;
   reviewMaxPasses: number | null;
+  stages: RunStages;
+}
+
+export interface RunStages {
+  planner: boolean;
+  reviewer: boolean;
+  pullRequest: boolean;
 }
 
 export interface CreateRunInput {

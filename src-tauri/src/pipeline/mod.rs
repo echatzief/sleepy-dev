@@ -203,6 +203,7 @@ impl Orchestrator {
         if let Some(n) = input.overrides.review_max_passes {
             validate_max_passes(n)?;
         }
+        let planner_on = input.overrides.stages.planner;
         let settings = self.db.get_settings().await?;
         let id = new_run_id();
         let title = rules::run_title(input.title.as_deref(), prompt);
@@ -244,6 +245,11 @@ impl Orchestrator {
             updated_at: now,
         };
         let run = self.db.insert_run(&run).await?;
+        if !planner_on {
+            self.db
+                .insert_plan_version(&id, prompt.to_owned(), PlanAuthor::User, None)
+                .await?;
+        }
         let reservation = self.reserve(&id)?;
         self.sink.run_updated(&run);
         self.launch(reservation, Start::Step(Step::Prepare));
@@ -337,7 +343,12 @@ impl Orchestrator {
         let reservation = self.reserve(run_id)?;
         let run = self.db.get_run(run_id).await?;
         rules::check(Action::ApproveChanges, &run)?;
-        self.begin(reservation, Step::PrWriter).await
+        let step = if run.overrides.stages.pull_request {
+            Step::PrWriter
+        } else {
+            Step::Push
+        };
+        self.begin(reservation, step).await
     }
 
     pub async fn reject_changes(
@@ -764,7 +775,14 @@ impl Orchestrator {
         stage: &Stage,
     ) -> Result<Option<Step>> {
         match step {
-            Step::Prepare => Ok(Some(Step::Planner(StageParams::default()))),
+            Step::Prepare => {
+                let run = self.db.get_run(run_id).await?;
+                Ok(Some(if run.overrides.stages.planner {
+                    Step::Planner(StageParams::default())
+                } else {
+                    Step::Implementer(StageParams::default())
+                }))
+            }
             Step::Planner(_) => {
                 self.wait_for_user(
                     run_id,
@@ -816,10 +834,17 @@ impl Orchestrator {
                 }
                 self.teardown_network(run_id).await;
                 self.touch(run_id).await;
-                self.sink.notify(
-                    "Pull request opened",
-                    &format!("{}\n{}", run.title, run.pr_url.unwrap_or_default()),
-                );
+                if run.overrides.stages.pull_request {
+                    self.sink.notify(
+                        "Pull request opened",
+                        &format!("{}\n{}", run.title, run.pr_url.unwrap_or_default()),
+                    );
+                } else {
+                    self.sink.notify(
+                        "Branch pushed",
+                        &format!("{}\n{}", run.title, run.branch),
+                    );
+                }
                 Ok(None)
             }
         }

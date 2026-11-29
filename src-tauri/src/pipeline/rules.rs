@@ -113,6 +113,9 @@ pub fn review_next(completed_pass: u32, clean: bool, max_passes: u32) -> ReviewN
 }
 
 pub fn effective_max_passes(global: &GlobalSettings, repo: &Repo, run: &Run) -> u32 {
+    if !run.overrides.stages.reviewer {
+        return 0;
+    }
     run.overrides
         .review_max_passes
         .or(repo.settings.review_max_passes)
