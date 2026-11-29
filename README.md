@@ -99,6 +99,10 @@ On macOS and Linux, the app uses the first socket that exists in this order:
 
 On Windows, the app uses `DOCKER_HOST`, or the named pipe `//./pipe/docker_engine`.
 
+Rootless Docker Engine listens on `$XDG_RUNTIME_DIR/docker.sock`, which the app does not probe. Set
+`DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock` in the environment that starts the app (for a
+desktop launcher, for example in `~/.config/environment.d/docker.conf`).
+
 ## App data
 
 | OS | Folder |
