@@ -109,7 +109,7 @@
 
 {#if form}
   <Modal title={form.id === null ? "Add host account" : "Edit host account"} onclose={() => (form = null)}>
-    <div class="row">
+    <div class="row presets">
       <span class="dim small">Presets:</span>
       {#each PRESETS as p (p.label)}
         <button class="small" onclick={() => preset(p)}>{p.label}</button>
@@ -180,6 +180,13 @@
   }
   .actions {
     text-align: right;
+    white-space: nowrap;
+  }
+  .presets {
+    flex-wrap: wrap;
+    row-gap: 0.4rem;
+  }
+  .presets button {
     white-space: nowrap;
   }
 </style>
