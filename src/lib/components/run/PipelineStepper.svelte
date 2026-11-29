@@ -111,11 +111,17 @@
     align-items: center;
     gap: 6px;
     border-bottom: 1px solid var(--border);
-    overflow-x: auto;
+    /* No overflow clipping: iteration dropdowns render below the bar. The connecting lines
+       shrink instead, so all steps fit at the app's minimum window width. */
+    position: relative;
+    z-index: 5;
+  }
+  .stepper > li:not(.line) {
+    flex-shrink: 0;
   }
   .line {
-    flex: 1;
-    min-width: 16px;
+    flex: 1 1 0;
+    min-width: 10px;
     height: 2px;
     border-radius: 1px;
     background: var(--border);
