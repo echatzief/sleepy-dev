@@ -1,6 +1,7 @@
 <script lang="ts">
   import "../app.css";
   import { onMount, type Snippet } from "svelte";
+  import { goto } from "$app/navigation";
   import DockerBanner from "$lib/components/DockerBanner.svelte";
   import Sidebar from "$lib/components/Sidebar.svelte";
   import Toasts from "$lib/components/Toasts.svelte";
@@ -15,7 +16,16 @@
     startClock();
     void initApp();
   });
+
+  function onkeydown(e: KeyboardEvent) {
+    if (e.metaKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
+      e.preventDefault();
+      void goto("/new");
+    }
+  }
 </script>
+
+<svelte:window {onkeydown} />
 
 <div class="app">
   <Sidebar />

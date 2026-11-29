@@ -130,3 +130,50 @@ export function isWorking(s: RunStatus): boolean {
 export function isTerminal(s: RunStatus): boolean {
   return s === "completed" || s === "abandoned";
 }
+
+export type RunGroupKey = "attention" | "working" | "done" | "abandoned";
+
+export const RUN_GROUPS: { key: RunGroupKey; label: string }[] = [
+  { key: "attention", label: "Needs attention" },
+  { key: "working", label: "Running" },
+  { key: "done", label: "Completed" },
+  { key: "abandoned", label: "Abandoned" },
+];
+
+export function runGroup(s: RunStatus): RunGroupKey {
+  const t = statusTone(s);
+  if (t === "attention" || t === "failed") return "attention";
+  if (t === "muted") return "abandoned";
+  return t;
+}
+
+/** Coarse pipeline phases shown as progress in run lists. */
+export const PIPELINE_PHASES = ["Plan", "Implement", "Review", "Pull request"] as const;
+
+/**
+ * Where a run sits in `PIPELINE_PHASES`: `index` is the current phase (=== length when completed),
+ * `waiting` when it's blocked on the user. `null` when the run is failed/abandoned.
+ */
+export function pipelinePhase(s: RunStatus): { index: number; waiting: boolean } | null {
+  switch (s) {
+    case "planning":
+      return { index: 0, waiting: false };
+    case "awaiting_plan_review":
+      return { index: 0, waiting: true };
+    case "implementing":
+      return { index: 1, waiting: false };
+    case "reviewing":
+      return { index: 2, waiting: false };
+    case "awaiting_change_review":
+      return { index: 2, waiting: true };
+    case "writing_pr":
+    case "pushing":
+      return { index: 3, waiting: false };
+    case "awaiting_pr_approval":
+      return { index: 3, waiting: true };
+    case "completed":
+      return { index: PIPELINE_PHASES.length, waiting: false };
+    default:
+      return null;
+  }
+}

@@ -1,36 +1,27 @@
 <script lang="ts">
   import { page } from "$app/state";
-  import { ago, needsAttention, statusTone, STATUS_LABEL } from "$lib/format";
+  import { FolderGit2, LayoutList, Monitor, Moon, MoonStar, Plus, Settings, Sun } from "@lucide/svelte";
+  import { ago, needsAttention, runGroup, statusTone, STATUS_LABEL } from "$lib/format";
   import { runs } from "$lib/stores.svelte";
-  import type { Run } from "$lib/types";
+  import { cycleTheme, theme } from "$lib/theme.svelte";
+  import StatusIcon from "./StatusIcon.svelte";
 
-  const groups = $derived.by(() => {
-    const g = { attention: [] as Run[], working: [] as Run[], done: [] as Run[], abandoned: [] as Run[] };
-    for (const r of runs.list) {
-      const tone = statusTone(r.status);
-      if (tone === "attention" || tone === "failed") g.attention.push(r);
-      else if (tone === "working") g.working.push(r);
-      else if (tone === "done") g.done.push(r);
-      else g.abandoned.push(r);
-    }
-    return [
-      { key: "attention", label: "Needs attention", runs: g.attention },
-      { key: "working", label: "Running", runs: g.working },
-      { key: "done", label: "Completed", runs: g.done },
-      { key: "abandoned", label: "Abandoned", runs: g.abandoned },
-    ];
-  });
+  // Only what needs the user now; completed/abandoned runs live on the Runs page.
+  const sections = $derived([
+    { key: "attention", label: "Needs attention", runs: runs.list.filter((r) => runGroup(r.status) === "attention") },
+    { key: "working", label: "Running", runs: runs.list.filter((r) => runGroup(r.status) === "working") },
+  ]);
 
   const attentionCount = $derived(runs.list.filter((r) => needsAttention(r.status)).length);
   const path = $derived(page.url.pathname);
-  let collapsed = $state<Record<string, boolean>>({ abandoned: true });
 
   const nav = [
-    { href: "/", label: "Runs", icon: "▤" },
-    { href: "/new", label: "New run", icon: "+" },
-    { href: "/repos", label: "Repos", icon: "⌥" },
-    { href: "/settings", label: "Settings", icon: "⚙" },
+    { href: "/", label: "Runs", icon: LayoutList },
+    { href: "/repos", label: "Repos", icon: FolderGit2 },
+    { href: "/settings", label: "Settings", icon: Settings },
   ];
+
+  const THEME_LABEL = { system: "System", light: "Light", dark: "Dark" } as const;
 
   function isActive(href: string) {
     return href === "/" ? path === "/" : path.startsWith(href);
@@ -39,51 +30,64 @@
 
 <aside class="sidebar">
   <div class="brand">
-    <span class="logo">◆</span>
-    <span>SleepyDev</span>
+    <span class="logo"><MoonStar size={15} strokeWidth={2.2} /></span>
+    <span class="name">SleepyDev</span>
   </div>
+
+  <a href="/new" class="new-run" class:active={path === "/new"}>
+    <Plus size={15} strokeWidth={2.4} />
+    <span>New run</span>
+    <kbd>⌘N</kbd>
+  </a>
+
   <nav>
     {#each nav as item (item.href)}
       <a href={item.href} class:active={isActive(item.href)}>
-        <span class="icon">{item.icon}</span>
+        <item.icon size={16} />
         <span>{item.label}</span>
         {#if item.href === "/" && attentionCount > 0}
-          <span class="count">{attentionCount}</span>
+          <span class="count" title="{attentionCount} need attention">{attentionCount}</span>
         {/if}
       </a>
     {/each}
   </nav>
 
   <div class="runs">
-    {#each groups as group (group.key)}
-      {#if group.runs.length > 0}
-        <button class="group-head" onclick={() => (collapsed[group.key] = !collapsed[group.key])}>
-          <span class="caret">{collapsed[group.key] ? "▸" : "▾"}</span>
-          <span>{group.label}</span>
-          <span class="faint">{group.runs.length}</span>
-        </button>
-        {#if !collapsed[group.key]}
-          {#each group.runs as run (run.id)}
-            {@const tone = statusTone(run.status)}
-            <a class="run" href="/runs/{run.id}" class:active={path === `/runs/${run.id}`}>
-              <span class="dot {tone}" title={STATUS_LABEL[run.status]}></span>
-              <span class="run-main">
-                <span class="title truncate">{run.title}</span>
-                <span class="meta truncate">
-                  {run.repoName} · {ago(run.updatedAt)}
-                </span>
+    {#each sections as section (section.key)}
+      {#if section.runs.length > 0}
+        <div class="section-head">{section.label}</div>
+        {#each section.runs as run (run.id)}
+          {@const tone = statusTone(run.status)}
+          <a class="run fade-in" href="/runs/{run.id}" class:active={path === `/runs/${run.id}`}>
+            <StatusIcon status={run.status} size={14} />
+            <span class="run-main">
+              <span class="title truncate">{run.title}</span>
+              <span class="meta truncate">
+                {#if tone === "attention" || tone === "failed"}
+                  <span class={tone}>{STATUS_LABEL[run.status]}</span> ·
+                {/if}
+                {run.repoName} · {ago(run.updatedAt)}
               </span>
-              {#if tone === "attention" || tone === "failed"}
-                <span class="pill {tone}">{STATUS_LABEL[run.status]}</span>
-              {/if}
-            </a>
-          {/each}
-        {/if}
+            </span>
+          </a>
+        {/each}
       {/if}
     {/each}
-    {#if runs.loaded && runs.list.length === 0}
-      <div class="faint small none">No runs yet.</div>
+    {#if runs.loaded && sections.every((s) => s.runs.length === 0)}
+      <div class="idle">
+        <Moon size={16} />
+        <span>All quiet. Nothing needs you right now.</span>
+      </div>
     {/if}
+  </div>
+
+  <div class="foot">
+    <button class="ghost small theme" onclick={cycleTheme} title="Theme: {THEME_LABEL[theme.pref]} (click to change)">
+      {#if theme.pref === "system"}<Monitor size={14} />{:else if theme.pref === "light"}<Sun size={14} />{:else}<Moon
+          size={14}
+        />{/if}
+      <span>{THEME_LABEL[theme.pref]}</span>
+    </button>
   </div>
 </aside>
 
@@ -93,34 +97,80 @@
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
-    background: var(--bg-elev);
+    background: var(--bg-sidebar);
     border-right: 1px solid var(--border);
     min-height: 0;
   }
   .brand {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 14px 14px 10px;
-    font-weight: 600;
-    letter-spacing: 0.01em;
+    gap: 9px;
+    padding: 16px 16px 14px;
   }
   .logo {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+    color: #fff;
+    background: linear-gradient(135deg, #7c85f0 0%, #5e6ad2 55%, #4a3fb5 100%);
+    box-shadow:
+      0 1px 2px rgba(0, 0, 0, 0.2),
+      inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  }
+  .name {
+    font-weight: 650;
+    font-size: 14px;
+    letter-spacing: -0.01em;
+  }
+  .new-run {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 10px 10px;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-elev);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-xs);
+    color: var(--text);
+    font-weight: 500;
+    transition: background-color var(--dur-fast) var(--ease);
+  }
+  .new-run :global(svg) {
     color: var(--accent);
+  }
+  .new-run kbd {
+    margin-left: auto;
+  }
+  .new-run:hover,
+  .new-run.active {
+    background: var(--bg-hover);
+    text-decoration: none;
   }
   nav {
     display: flex;
     flex-direction: column;
-    padding: 0 6px 8px;
-    border-bottom: 1px solid var(--border);
+    gap: 1px;
+    padding: 0 10px 12px;
   }
   nav a {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 5px 8px;
+    gap: 10px;
+    height: 30px;
+    padding: 0 10px;
     border-radius: var(--radius-sm);
     color: var(--text-dim);
+    font-weight: 500;
+    transition:
+      background-color var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease);
+  }
+  nav a :global(svg) {
+    color: var(--text-faint);
   }
   nav a:hover {
     background: var(--bg-hover);
@@ -131,52 +181,45 @@
     background: var(--bg-active);
     color: var(--text);
   }
-  .icon {
-    width: 16px;
-    text-align: center;
-    color: var(--text-faint);
+  nav a.active :global(svg) {
+    color: var(--accent);
   }
   .count {
     margin-left: auto;
-    background: var(--warn);
-    color: var(--bg);
-    font-size: 10px;
-    font-weight: 700;
-    border-radius: 8px;
+    min-width: 18px;
+    text-align: center;
+    background: var(--warn-bg);
+    color: var(--warn);
+    font-size: 11px;
+    font-weight: 600;
+    border-radius: var(--radius-full);
     padding: 0 6px;
-    line-height: 16px;
+    line-height: 18px;
   }
   .runs {
     flex: 1;
     overflow-y: auto;
-    padding: 6px 6px 12px;
+    padding: 4px 10px 12px;
+    border-top: 1px solid var(--border);
   }
-  .group-head {
-    width: 100%;
-    background: none;
-    border: none;
-    padding: 8px 6px 4px;
+  .section-head {
+    padding: 12px 10px 6px;
     font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--text-faint);
     font-weight: 600;
-  }
-  .group-head:hover:not(:disabled) {
-    background: none;
-    color: var(--text-dim);
-  }
-  .caret {
-    width: 10px;
+    color: var(--text-faint);
   }
   .run {
     display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 5px 8px;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 6px 10px;
     border-radius: var(--radius-sm);
     color: var(--text);
     min-width: 0;
+    transition: background-color var(--dur-fast) var(--ease);
+  }
+  .run :global(.status-icon) {
+    margin-top: 2px;
   }
   .run:hover {
     background: var(--bg-hover);
@@ -192,38 +235,33 @@
     flex: 1;
   }
   .title {
-    font-size: 12.5px;
+    font-weight: 500;
   }
   .meta {
-    font-size: 11px;
+    font-size: 11.5px;
     color: var(--text-faint);
   }
-  .dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    flex-shrink: 0;
-    background: var(--text-faint);
+  .meta .attention {
+    color: var(--warn);
   }
-  .dot.attention {
-    background: var(--warn);
+  .meta .failed {
+    color: var(--err);
   }
-  .dot.working {
-    background: var(--accent);
-    animation: pulse 1.4s ease-in-out infinite;
+  .idle {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 28px 16px;
+    text-align: center;
+    color: var(--text-faint);
+    font-size: 12px;
   }
-  .dot.done {
-    background: var(--ok);
+  .foot {
+    padding: 8px 10px;
+    border-top: 1px solid var(--border);
   }
-  .dot.failed {
-    background: var(--err);
-  }
-  @keyframes pulse {
-    50% {
-      opacity: 0.35;
-    }
-  }
-  .none {
-    padding: 8px;
+  .theme {
+    color: var(--text-faint);
   }
 </style>
