@@ -8,7 +8,7 @@
     <TriangleAlert size={15} />
     <strong>Docker is unavailable</strong>
     <span class="truncate dim" title={docker.status.error ?? ""}>
-      {docker.status.error ?? "Start Docker Desktop to run agents."}
+      {docker.status.error ?? "Start Docker to run agents."}
     </span>
     <span class="spacer"></span>
     <button class="small" onclick={checkDocker} disabled={docker.checking}>

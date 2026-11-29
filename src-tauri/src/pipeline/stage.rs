@@ -14,7 +14,9 @@ use crate::db::{Database, NewFinding, NewValidation, RunPatch};
 use crate::git;
 use crate::pi::Settled;
 use crate::prompts::{self, PromptSources, tasks};
-use crate::runtime::{AgentContainerSpec, CONTAINER_WORKSPACE, ImageSpec, Mount, Runtime, image};
+use crate::runtime::{
+    AgentContainerSpec, CONTAINER_GIT_COMMON, CONTAINER_WORKSPACE, ImageSpec, Mount, Runtime, image,
+};
 use crate::state::run_dir;
 use crate::types::*;
 
@@ -253,7 +255,7 @@ impl Orchestrator {
                 workspace: workspace.clone(),
                 artifacts_dir: artifacts_dir.clone(),
                 pi_dir: pi_dir.clone(),
-                extra_mounts: git_mounts(&workspace).await?,
+                extra_mounts: git_mounts(&workspace, &rdir).await?,
                 model: model.model.clone(),
                 thinking: model.thinking.clone(),
                 system_prompt,
@@ -884,7 +886,7 @@ pub(crate) fn load_base_config(rdir: &Path) -> Result<RepoConfig> {
     repo_config::load(&rdir.join("base"))
 }
 
-async fn git_mounts(workspace: &Path) -> Result<Vec<Mount>> {
+async fn git_mounts(workspace: &Path, rdir: &Path) -> Result<Vec<Mount>> {
     let mut mounts = vec![Mount {
         host: workspace.join(".git"),
         container: format!("{CONTAINER_WORKSPACE}/.git"),
@@ -897,14 +899,42 @@ async fn git_mounts(workspace: &Path) -> Result<Vec<Mount>> {
     let ws = workspace
         .canonicalize()
         .unwrap_or_else(|_| workspace.to_path_buf());
-    if !canonical.starts_with(&ws) {
-        mounts.push(Mount {
-            host: canonical,
-            container: common.to_string_lossy().into_owned(),
-            read_only: true,
-        });
+    if canonical.starts_with(&ws) {
+        return Ok(mounts);
     }
+    if cfg!(windows) {
+        // A Windows host path is not a valid container path: point a generated gitfile at a
+        // fixed mount of the common dir instead.
+        let git_dir = git::git_dir(workspace).await?;
+        if let Some(gitfile) = container_gitfile(&common, &git_dir) {
+            let file = rdir.join("container.git");
+            std::fs::write(&file, gitfile)
+                .with_context(|| format!("writing {}", file.display()))?;
+            mounts[0].host = file;
+            mounts.push(Mount {
+                host: common,
+                container: CONTAINER_GIT_COMMON.to_owned(),
+                read_only: true,
+            });
+            return Ok(mounts);
+        }
+    }
+    mounts.push(Mount {
+        host: canonical,
+        container: common.to_string_lossy().into_owned(),
+        read_only: true,
+    });
     Ok(mounts)
+}
+
+/// Text of a `.git` file that points a worktree at the common dir mounted in the container.
+fn container_gitfile(common: &Path, git_dir: &Path) -> Option<String> {
+    let rel = git_dir.strip_prefix(common).ok()?;
+    let rel: Vec<_> = rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect();
+    Some(format!("gitdir: {CONTAINER_GIT_COMMON}/{}\n", rel.join("/")))
 }
 
 fn feedback_text(fb: &ChangeFeedback) -> String {
@@ -955,4 +985,25 @@ fn tail(s: &str, max: usize) -> &str {
         start += 1;
     }
     &s[start..]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn container_gitfile_points_into_common_mount() {
+        assert_eq!(
+            container_gitfile(Path::new("/r/.git"), Path::new("/r/.git/worktrees/run-1")),
+            Some("gitdir: /sleepy-dev/git/worktrees/run-1\n".to_owned())
+        );
+    }
+
+    #[test]
+    fn container_gitfile_none_outside_common_dir() {
+        assert_eq!(
+            container_gitfile(Path::new("/r/.git"), Path::new("/other/worktrees/run-1")),
+            None
+        );
+    }
 }

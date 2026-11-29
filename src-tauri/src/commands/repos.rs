@@ -76,7 +76,7 @@ impl AppState {
                     .filter(|p| !p.is_empty())
                     .context("pick a local folder")?;
                 let root = git::repo_root(Path::new(path)).await?;
-                let root = root.canonicalize().unwrap_or(root);
+                let root = dunce::canonicalize(&root).unwrap_or(root);
                 let root_str = root.to_string_lossy().into_owned();
                 if existing
                     .iter()

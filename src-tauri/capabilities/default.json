@@ -8,7 +8,7 @@
     "opener:default",
     {
       "identifier": "opener:allow-open-path",
-      "allow": [{ "path": "$HOME/Library/Application Support/sleepy-dev/runs/**" }]
+      "allow": [{ "path": "$DATA/sleepy-dev/runs/**" }]
     },
     "dialog:default"
   ]

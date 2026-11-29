@@ -1,6 +1,19 @@
 import type { RunStatus, Stage, StageKind, Usage } from "./types";
 import { clock } from "./clock.svelte";
 
+const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.userAgent);
+
+/** Label of the primary modifier key: ⌘ on macOS, Ctrl elsewhere. */
+export const modKey: string = isMac ? "⌘" : "Ctrl";
+
+export function shortcut(key: string): string {
+  return isMac ? `⌘${key}` : `Ctrl+${key}`;
+}
+
+export function isModKey(e: KeyboardEvent): boolean {
+  return isMac ? e.metaKey : e.ctrlKey;
+}
+
 export function ago(iso: string | null | undefined): string {
   if (!iso) return "";
   const t = Date.parse(iso);

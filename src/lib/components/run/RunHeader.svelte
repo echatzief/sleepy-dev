@@ -97,7 +97,7 @@
       </button>
     {/if}
     {#if run.workspacePath}
-      <button class="icon-btn" onclick={openWorkspace} title="Open workspace in Finder"><FolderOpen size={15} /></button>
+      <button class="icon-btn" onclick={openWorkspace} title="Open workspace folder"><FolderOpen size={15} /></button>
     {/if}
     <Dropdown align="right">
       {#snippet trigger({ toggle })}

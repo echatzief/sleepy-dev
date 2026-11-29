@@ -1,8 +1,9 @@
 //! Containers never mount the host auth.json. Refresh and writeback run under a process-wide
-//! mutex and write the host file atomically (temp file + rename, mode 0600).
+//! mutex and write the host file atomically (temp file + rename, mode 0600 on Unix only).
 
 use std::collections::HashMap;
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -169,6 +170,7 @@ impl PiAuth {
             .join("tmp")
             .join(format!("auth-refresh-{}", nanoid::nanoid!(10, &ALNUM)));
         std::fs::create_dir_all(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
+        #[cfg(unix)]
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o700))?;
         let result = async {
             write_auth_atomic(&tmp.join("auth.json"), data)?;
@@ -339,14 +341,15 @@ fn write_auth_atomic(path: &Path, data: &Map<String, Value>) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     let tmp = dir.join(format!(".auth.json.jd-{}", nanoid::nanoid!(8, &ALNUM)));
     let write = || -> Result<()> {
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)?;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        let mut f = opts.open(&tmp)?;
         f.write_all(&serde_json::to_vec_pretty(data)?)?;
         f.write_all(b"\n")?;
         f.sync_all()?;
+        #[cfg(unix)]
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
         std::fs::rename(&tmp, path)?;
         Ok(())

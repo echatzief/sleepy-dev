@@ -31,7 +31,7 @@ impl LazyRuntime {
         let status = rt.status().await;
         if !status.available {
             bail!(
-                "Docker is not available ({}); start Docker Desktop and try again",
+                "Docker is not available ({}); start Docker and try again",
                 status.error.unwrap_or_default()
             );
         }

@@ -104,6 +104,9 @@ impl Git {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        // The release binary has no console: stop each git call from opening a window.
+        #[cfg(windows)]
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         Self {
             cmd,
             display: vec!["git".into()],

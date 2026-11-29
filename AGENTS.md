@@ -4,7 +4,7 @@ Guidance for AI agents working in this repo. Read this before making changes.
 
 ## What this is
 
-**SleepyDev** — a macOS "dark factory" desktop app. Give it a repo and a prompt;
+**SleepyDev** — a "dark factory" desktop app for macOS, Windows and Linux. Give it a repo and a prompt;
 pi agents in Docker containers plan → implement → review → fix → open a PR. The user approves
 the plan, reviews the diff, and approves the PR.
 
@@ -33,7 +33,7 @@ Prepare → Planner → [user: approve / edit / feedback]
 | `pi/` | pi RPC client, pi auth reuse |
 | `git/` | Worktrees/clones/commits/diffs/push; GitHub & GitLab REST (incl. self-hosted) |
 | `db/` | SQLite persistence: `models/` (structs), `services/` (per-entity queries), `migrations/` (SQL) |
-| `config/` | Repo-committed `.sleepy-dev/` config, Keychain secrets |
+| `config/` | Repo-committed `.sleepy-dev/` config, local secrets file |
 | `prompts/` | Built-in system prompts, task messages, prompt resolution |
 
 Each `mod.rs` re-exports its submodules with `pub use`. Modules carry doc comments (`//!`) explaining
@@ -47,7 +47,8 @@ intent and invariants — **read them before touching a module.**
 - `lib/components/` — shared components; `lib/components/run/` — run-detail components.
 - `routes/` — SvelteKit pages (static SPA).
 
-App data lives at `~/Library/Application Support/sleepy-dev/` (`db.sqlite`, `runs/<id>/…`).
+App data lives at `~/Library/Application Support/sleepy-dev/` (macOS), `%APPDATA%\sleepy-dev\` (Windows) or
+`~/.local/share/sleepy-dev/` (Linux) (`db.sqlite`, `runs/<id>/…`).
 
 ## Layered separation — model / repository / service
 
@@ -137,4 +138,4 @@ Run `pnpm check` and `cargo build`/`cargo clippy` before considering a change do
 
 ## Requirements
 
-Docker Desktop, a pi login in `~/.pi/agent/auth.json`, Rust, Node ≥ 22, pnpm.
+Docker (Desktop, or rootless Engine on Linux), a pi login in `~/.pi/agent/auth.json`, Rust, Node ≥ 22, pnpm.
