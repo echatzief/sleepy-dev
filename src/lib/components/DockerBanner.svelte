@@ -22,7 +22,7 @@
     gap: 10px;
     padding: 7px 14px;
     background: var(--err-bg);
-    border-bottom: 1px solid rgba(239, 107, 107, 0.35);
+    border-bottom: 1px solid var(--err-border);
     color: var(--err);
     min-width: 0;
   }

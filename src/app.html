@@ -5,6 +5,19 @@
     <link rel="icon" href="%sveltekit.assets%/favicon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>SleepyDev</title>
+    <script>
+      // Apply the theme before first paint (mirrors lib/theme.svelte.ts).
+      (function () {
+        var p = "system";
+        try {
+          p = localStorage.getItem("sleepy-dev:theme") || "system";
+        } catch (e) {}
+        if (p !== "light" && p !== "dark") {
+          p = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        document.documentElement.dataset.theme = p;
+      })();
+    </script>
     %sveltekit.head%
   </head>
   <body data-sveltekit-preload-data="hover">

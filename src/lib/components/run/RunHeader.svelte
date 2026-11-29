@@ -168,7 +168,7 @@
     gap: 12px;
     padding: 10px 12px;
     background: var(--err-bg);
-    border: 1px solid rgba(239, 107, 107, 0.35);
+    border: 1px solid var(--err-border);
     border-radius: var(--radius-sm);
     color: var(--err);
   }

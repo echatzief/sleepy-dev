@@ -6,10 +6,12 @@
   import Toasts from "$lib/components/Toasts.svelte";
   import { startClock } from "$lib/clock.svelte";
   import { initApp } from "$lib/stores.svelte";
+  import { initTheme } from "$lib/theme.svelte";
 
   let { children }: { children: Snippet } = $props();
 
   onMount(() => {
+    initTheme();
     startClock();
     void initApp();
   });

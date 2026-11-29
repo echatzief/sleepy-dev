@@ -139,7 +139,7 @@
   .count {
     margin-left: auto;
     background: var(--warn);
-    color: #1a1400;
+    color: var(--bg);
     font-size: 10px;
     font-weight: 700;
     border-radius: 8px;
