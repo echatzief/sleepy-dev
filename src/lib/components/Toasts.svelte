@@ -31,7 +31,7 @@
     background: var(--bg-elev-2);
     border: 1px solid var(--border-strong);
     border-left-width: 3px;
-    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
+    box-shadow: var(--shadow-lg);
   }
   .toast.error {
     border-left-color: var(--err);

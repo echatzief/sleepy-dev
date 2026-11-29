@@ -348,7 +348,7 @@
     background: var(--bg-elev);
   }
   .tool.error {
-    border-color: rgba(239, 107, 107, 0.4);
+    border-color: var(--err-border);
   }
   .tool summary {
     display: flex;
@@ -446,6 +446,6 @@
     position: absolute;
     right: 18px;
     bottom: 14px;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+    box-shadow: var(--shadow-md);
   }
 </style>
