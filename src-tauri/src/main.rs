@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    jobless_developer_lib::run()
+    sleepy_dev_lib::run()
 }

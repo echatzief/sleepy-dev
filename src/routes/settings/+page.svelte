@@ -119,7 +119,7 @@
       <div class="card-body">
         <p class="dim small top">
           Global system prompts per role. Repos can override them (repo settings or a committed
-          <code>.jobless-developer/prompts/&lt;role&gt;.md</code>), and runs can override them at creation.
+          <code>.sleepy-dev/prompts/&lt;role&gt;.md</code>), and runs can override them at creation.
         </p>
         <PromptEditor scope="global" />
       </div>

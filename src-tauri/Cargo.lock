@@ -2314,40 +2314,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "jobless-developer"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "base64 0.23.1",
- "bollard",
- "bytes",
- "chrono",
- "dirs",
- "futures-util",
- "hex",
- "json5",
- "keyring",
- "nanoid",
- "reqwest",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tar",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-notification",
- "tauri-plugin-opener",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "toml 1.2.2+spec-1.1.0",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "jobserver"
 version = "0.1.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4262,6 +4228,40 @@ name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
+
+[[package]]
+name = "sleepy-dev"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "bollard",
+ "bytes",
+ "chrono",
+ "dirs",
+ "futures-util",
+ "hex",
+ "json5",
+ "keyring",
+ "nanoid",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tar",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-notification",
+ "tauri-plugin-opener",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "toml 1.2.2+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+]
 
 [[package]]
 name = "smallvec"

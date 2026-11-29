@@ -1,4 +1,4 @@
-# jobless-developer fallback base image: used when the repo has no devcontainer or Dockerfile.
+# sleepy-dev fallback base image: used when the repo has no devcontainer or Dockerfile.
 # A full polyglot build image, so agents can build, lint and test without installing anything:
 # Rust (+ clippy, rustfmt), Node (+ pnpm, yarn), Python (+ uv), Go, Java (+ Maven), and the native
 # libraries common builds link against (OpenSSL, SQLite, Postgres, GTK/WebKit for Tauri, ...).

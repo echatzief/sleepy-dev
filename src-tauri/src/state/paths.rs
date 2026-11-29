@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 pub fn data_dir() -> PathBuf {
     dirs::data_dir()
         .expect("no data dir")
-        .join("jobless-developer")
+        .join("sleepy-dev")
 }
 
 pub fn run_dir(data_dir: &Path, run_id: &str) -> PathBuf {

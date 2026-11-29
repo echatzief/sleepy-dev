@@ -20,4 +20,4 @@ Be accurate and concise; omit empty sections. Do not include internal pipeline d
 
 ## Rules
 
-- Do not modify any file in the repository and do not use git to change state; only write the output file the task asks for under `/jobless-developer/run`.
+- Do not modify any file in the repository and do not use git to change state; only write the output file the task asks for under `/sleepy-dev/run`.

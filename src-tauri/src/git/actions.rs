@@ -449,7 +449,7 @@ impl TempIndex {
     fn new() -> Result<Self> {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let name: OsString = format!(
-            "jobless-developer-index-{}-{}-{}",
+            "sleepy-dev-index-{}-{}-{}",
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::Relaxed),
             std::time::SystemTime::now()

@@ -9,8 +9,8 @@ use super::{RemoteScheme, parse_remote_url};
 
 /// Fallback commit identity, used only when the host git config has no
 /// `user.name` / `user.email` set.
-pub const AUTHOR_NAME: &str = "jobless-developer";
-pub const AUTHOR_EMAIL: &str = "jobless-developer@localhost";
+pub const AUTHOR_NAME: &str = "sleepy-dev";
+pub const AUTHOR_EMAIL: &str = "sleepy-dev@localhost";
 
 /// Resolves the commit identity from the host git config, falling back to the
 /// built-in defaults when `user.name` / `user.email` are unset.

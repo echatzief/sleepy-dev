@@ -13,7 +13,7 @@ use crate::runtime::ImageSpec;
 use crate::state::run_dir;
 use crate::types::*;
 
-const CONFIG_DIR: &str = ".jobless-developer";
+const CONFIG_DIR: &str = ".sleepy-dev";
 
 impl Orchestrator {
     pub(crate) async fn prepare(

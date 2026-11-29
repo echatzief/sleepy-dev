@@ -194,7 +194,7 @@
           <div class="card-body">
             <ListEditor bind:items={draft.validationCommands} placeholder="pnpm test" />
             <p class="hint">
-              Merged with <code>[validation] commands</code> from <code>.jobless-developer/config.toml</code>. If none are
+              Merged with <code>[validation] commands</code> from <code>.sleepy-dev/config.toml</code>. If none are
               configured, agents report the commands they ran.
             </p>
           </div>

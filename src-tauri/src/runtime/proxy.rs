@@ -4,7 +4,7 @@
 use super::image::short_hash;
 
 pub const PROXY_PORT: u16 = 8888;
-pub const LABEL_ALLOWLIST: &str = "dev.jobless-developer.allowlist";
+pub const LABEL_ALLOWLIST: &str = "dev.sleepy-dev.allowlist";
 pub const FILTER_PATH: &str = "etc/tinyproxy/filter";
 
 #[derive(Debug, Clone)]
