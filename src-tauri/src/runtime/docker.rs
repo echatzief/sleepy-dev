@@ -116,8 +116,7 @@ fn connect_client() -> Result<Docker> {
 
 impl Runtime {
     pub async fn connect(data_dir: PathBuf) -> Result<Self> {
-        let docker = connect_client()?
-        .with_timeout(Duration::from_secs(DOCKER_TIMEOUT_SECS));
+        let docker = connect_client()?.with_timeout(Duration::from_secs(DOCKER_TIMEOUT_SECS));
         // Negotiate when the daemon is up; otherwise keep the client default (status reports it).
         let docker =
             match tokio::time::timeout(Duration::from_secs(5), docker.clone().negotiate_version())

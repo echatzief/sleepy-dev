@@ -348,10 +348,7 @@ pub(crate) async fn export_commit(workspace: &Path, sha: &str, dest: &Path) -> R
     // Stop git from opening a console window on Windows (CREATE_NO_WINDOW).
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
-    let out = cmd
-        .output()
-        .await
-        .context("running git archive")?;
+    let out = cmd.output().await.context("running git archive")?;
     if !out.status.success() {
         bail!(
             "git archive {sha} failed: {}",
