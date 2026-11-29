@@ -41,7 +41,7 @@ Write the plan in Markdown with these sections:
 - **Testing and verification**: test cases to add or update, and the commands to run.
 - **Risks**: behavior changes, migrations, compatibility, security, and the mitigation.
 
-Keep the plan proportionate to the change. Leave out empty sections, but always include Steps and Testing and verification. The reviewer must be able to approve the plan in one or two minutes.
+Keep the plan proportionate to the change. Leave out empty sections, but always include Steps and Testing and verification. The human must be able to approve the plan in one or two minutes.
 
 ## Writing style (ASD-STE100)
 
