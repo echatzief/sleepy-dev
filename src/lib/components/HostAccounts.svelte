@@ -9,7 +9,19 @@
   const PRESETS: { label: string; kind: HostKind; baseUrl: string }[] = [
     { label: "github.com", kind: "github", baseUrl: "https://github.com" },
     { label: "gitlab.com", kind: "gitlab", baseUrl: "https://gitlab.com" },
+    { label: "Azure DevOps", kind: "azure", baseUrl: "https://dev.azure.com/" },
+    { label: "Custom (GitHub-compatible)", kind: "github", baseUrl: "" },
+    { label: "Custom (GitLab-compatible)", kind: "gitlab", baseUrl: "" },
   ];
+
+  // Labels we treat as auto-filled, so applying a preset may overwrite them.
+  const AUTO_LABELS = new Set(["GitHub", "GitLab", ...PRESETS.map((p) => p.label)]);
+
+  const TOKEN_HINTS: Record<HostKind, string> = {
+    github: "Needs repo scope (contents + pull requests).",
+    gitlab: "Needs api + write_repository scopes.",
+    azure: "Needs a PAT with Code (Read & Write) scope.",
+  };
 
   let form = $state<HostAccountInput | null>(null);
   let saving = $state(false);
@@ -27,8 +39,8 @@
     form.kind = p.kind;
     form.baseUrl = p.baseUrl;
     form.apiUrl = null;
-    if (!form.label.trim() || form.label === "GitHub" || form.label === "GitLab") {
-      form.label = p.kind === "github" ? "GitHub" : "GitLab";
+    if (!form.label.trim() || AUTO_LABELS.has(form.label)) {
+      form.label = p.label;
     }
   }
 
@@ -62,8 +74,8 @@
 <div class="col">
   <div class="row">
     <p class="dim small grow">
-      Tokens are verified against the host API and stored in the macOS keychain. They are used to clone remote repos,
-      push branches and open PRs/MRs.
+      Tokens are verified against the host API and stored in a plaintext file in the app data directory. They are used
+      to clone remote repos, push branches and open PRs/MRs.
     </p>
     <button class="primary" onclick={startAdd}>Add account</button>
   </div>
@@ -109,6 +121,7 @@
         <select bind:value={form.kind}>
           <option value="github">GitHub</option>
           <option value="gitlab">GitLab</option>
+          <option value="azure">Azure DevOps</option>
         </select>
       </label>
       <label class="field">
@@ -118,19 +131,30 @@
     </div>
     <label class="field">
       <span class="label">Base URL</span>
-      <input type="url" class="mono" bind:value={form.baseUrl} placeholder="https://github.example.com" />
-      <span class="hint">Web URL of the host; self-hosted instances are supported.</span>
-    </label>
-    <label class="field">
-      <span class="label">API URL (optional)</span>
       <input
         type="url"
         class="mono"
-        value={form.apiUrl ?? ""}
-        oninput={(e) => form && (form.apiUrl = e.currentTarget.value || null)}
-        placeholder="Derived from the base URL"
+        bind:value={form.baseUrl}
+        placeholder={form.kind === "azure" ? "https://dev.azure.com/your-org" : "https://github.example.com"}
       />
+      <span class="hint">
+        {form.kind === "azure"
+          ? "Your Azure DevOps organization URL (https://dev.azure.com/{org})."
+          : "Web URL of the host; self-hosted instances are supported."}
+      </span>
     </label>
+    {#if form.kind !== "azure"}
+      <label class="field">
+        <span class="label">API URL (optional)</span>
+        <input
+          type="url"
+          class="mono"
+          value={form.apiUrl ?? ""}
+          oninput={(e) => form && (form.apiUrl = e.currentTarget.value || null)}
+          placeholder="Derived from the base URL"
+        />
+      </label>
+    {/if}
     <label class="field">
       <span class="label">Access token</span>
       <input
@@ -140,9 +164,7 @@
         placeholder={form.id === null ? "Personal access token" : "Leave empty to keep the stored token"}
         autocomplete="off"
       />
-      <span class="hint">
-        {form.kind === "github" ? "Needs repo scope (contents + pull requests)." : "Needs api + write_repository scopes."}
-      </span>
+      <span class="hint">{TOKEN_HINTS[form.kind]}</span>
     </label>
     {#snippet footer()}
       <button onclick={() => (form = null)}>Cancel</button>

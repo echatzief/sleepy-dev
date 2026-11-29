@@ -7,6 +7,7 @@ use super::Id;
 pub enum HostKind {
     Github,
     Gitlab,
+    Azure,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
