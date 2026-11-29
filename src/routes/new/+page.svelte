@@ -4,7 +4,7 @@
   import { page } from "$app/state";
   import { api } from "$lib/api";
   import RoleModelsEditor from "$lib/components/RoleModelsEditor.svelte";
-  import { ROLE_LABEL } from "$lib/format";
+  import { ROLE_LABEL, modKey, shortcut } from "$lib/format";
   import { loadModels, repos, settings } from "$lib/stores.svelte";
   import type { BranchList, Id, RoleModel, RunOverrides } from "$lib/types";
 
@@ -175,8 +175,8 @@
           {#if overrideCount > 0}<span class="pill accent">{overrideCount}</span>{/if}
         </button>
         <span class="spacer"></span>
-        <span class="faint small hint"><kbd>⌘</kbd> <kbd>↵</kbd></span>
-        <button class="primary start" disabled={!canCreate} onclick={create} title="Start run (⌘↵)">
+        <span class="faint small hint"><kbd>{modKey}</kbd> <kbd>↵</kbd></span>
+        <button class="primary start" disabled={!canCreate} onclick={create} title="Start run ({shortcut("↵")})">
           {#if creating}<LoaderCircle size={15} class="spin" />{:else}<ArrowUp size={15} strokeWidth={2.5} />{/if}
           Start run
         </button>

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { page } from "$app/state";
   import { FolderGit2, LayoutList, Monitor, Moon, MoonStar, Plus, Settings, Sun } from "@lucide/svelte";
-  import { ago, needsAttention, runGroup, statusTone, STATUS_LABEL } from "$lib/format";
+  import { ago, shortcut, needsAttention, runGroup, statusTone, STATUS_LABEL } from "$lib/format";
   import { runs } from "$lib/stores.svelte";
   import { cycleTheme, theme } from "$lib/theme.svelte";
   import StatusIcon from "./StatusIcon.svelte";
@@ -37,7 +37,7 @@
   <a href="/new" class="new-run" class:active={path === "/new"}>
     <Plus size={15} strokeWidth={2.4} />
     <span>New run</span>
-    <kbd>⌘N</kbd>
+    <kbd>{shortcut("N")}</kbd>
   </a>
 
   <nav>

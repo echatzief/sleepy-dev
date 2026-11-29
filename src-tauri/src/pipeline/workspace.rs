@@ -340,11 +340,15 @@ fn copy_tree(src: &Path, dest: &Path) -> Result<()> {
 }
 
 pub(crate) async fn export_commit(workspace: &Path, sha: &str, dest: &Path) -> Result<()> {
-    let out = tokio::process::Command::new("git")
-        .current_dir(workspace)
+    let mut cmd = tokio::process::Command::new("git");
+    cmd.current_dir(workspace)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C")
-        .args(["archive", "--format=tar", sha])
+        .args(["archive", "--format=tar", sha]);
+    // Stop git from opening a console window on Windows (CREATE_NO_WINDOW).
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
+    let out = cmd
         .output()
         .await
         .context("running git archive")?;

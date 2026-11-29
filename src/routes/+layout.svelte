@@ -7,6 +7,7 @@
   import Toasts from "$lib/components/Toasts.svelte";
   import { startClock } from "$lib/clock.svelte";
   import { initApp } from "$lib/stores.svelte";
+  import { isModKey } from "$lib/format";
   import { initTheme } from "$lib/theme.svelte";
 
   let { children }: { children: Snippet } = $props();
@@ -18,7 +19,7 @@
   });
 
   function onkeydown(e: KeyboardEvent) {
-    if (e.metaKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
+    if (isModKey(e) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
       e.preventDefault();
       void goto("/new");
     }

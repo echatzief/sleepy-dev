@@ -86,19 +86,37 @@ struct PiContainer {
     host_config: HostConfig,
 }
 
+/// Docker Desktop sockets are probed first; otherwise `DOCKER_HOST` or the platform default.
+#[cfg(unix)]
+fn connect_client() -> Result<Docker> {
+    let sock = dirs::home_dir().and_then(|h| {
+        [".docker/run/docker.sock", ".docker/desktop/docker.sock"]
+            .iter()
+            .map(|p| h.join(p))
+            .find(|p| p.exists())
+    });
+    match sock {
+        Some(sock) => Docker::connect_with_unix(
+            &sock.to_string_lossy(),
+            DOCKER_TIMEOUT_SECS,
+            bollard::API_DEFAULT_VERSION,
+        )
+        .with_context(|| format!("connecting to {}", sock.display())),
+        None => Docker::connect_with_defaults()
+            .context("connecting to Docker (DOCKER_HOST or the platform default socket)"),
+    }
+}
+
+/// Uses `DOCKER_HOST` or the named pipe `//./pipe/docker_engine`.
+#[cfg(not(unix))]
+fn connect_client() -> Result<Docker> {
+    Docker::connect_with_defaults()
+        .context("connecting to Docker (DOCKER_HOST or the platform default socket)")
+}
+
 impl Runtime {
     pub async fn connect(data_dir: PathBuf) -> Result<Self> {
-        let desktop = dirs::home_dir().map(|h| h.join(".docker/run/docker.sock"));
-        let docker = match desktop.filter(|p| p.exists()) {
-            Some(sock) => Docker::connect_with_unix(
-                &sock.to_string_lossy(),
-                DOCKER_TIMEOUT_SECS,
-                bollard::API_DEFAULT_VERSION,
-            )
-            .with_context(|| format!("connecting to {}", sock.display()))?,
-            None => Docker::connect_with_defaults()
-                .context("connecting to Docker (DOCKER_HOST or /var/run/docker.sock)")?,
-        }
+        let docker = connect_client()?
         .with_timeout(Duration::from_secs(DOCKER_TIMEOUT_SECS));
         // Negotiate when the daemon is up; otherwise keep the client default (status reports it).
         let docker =

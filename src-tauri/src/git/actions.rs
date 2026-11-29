@@ -287,6 +287,14 @@ pub async fn common_dir(workspace: &Path) -> Result<PathBuf> {
     Ok(PathBuf::from(out.trim()))
 }
 
+pub async fn git_dir(workspace: &Path) -> Result<PathBuf> {
+    let out = Git::new(workspace)
+        .args(["rev-parse", "--path-format=absolute", "--git-dir"])
+        .run()
+        .await?;
+    Ok(PathBuf::from(out.trim()))
+}
+
 pub async fn head_sha(workspace: &Path) -> Result<String> {
     Ok(Git::new(workspace)
         .args(["rev-parse", "--verify", "HEAD"])

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ChevronDown, ChevronRight } from "@lucide/svelte";
+  import { shortcut } from "$lib/format";
   import type { DiffLine, DiffSide, FileDiff, LineComment } from "$lib/types";
 
   let {
@@ -129,7 +130,7 @@
               {editing.index === null ? "Add comment" : "Update"}
             </button>
             <button class="small" onclick={() => (editing = null)}>Cancel</button>
-            <span class="faint small">⌘↩ to save</span>
+            <span class="faint small">{shortcut("↩")} to save</span>
           </div>
         </div>
       </td>

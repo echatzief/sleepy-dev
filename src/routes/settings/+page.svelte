@@ -16,7 +16,7 @@
 
   type Section = "appearance" | "models" | "pipeline" | "prompts" | "accounts" | "docker";
   const SECTIONS: { id: Section; label: string; icon: typeof Bot; title: string; subtitle: string }[] = [
-    { id: "appearance", label: "Appearance", icon: Palette, title: "Appearance", subtitle: "How SleepyDev looks on this Mac." },
+    { id: "appearance", label: "Appearance", icon: Palette, title: "Appearance", subtitle: "How SleepyDev looks on this computer." },
     { id: "models", label: "Models", icon: Bot, title: "Role models", subtitle: "Default model and thinking level for every run." },
     { id: "pipeline", label: "Pipeline", icon: Workflow, title: "Pipeline", subtitle: "Containers, review loop, branches and network." },
     { id: "prompts", label: "Prompts", icon: ScrollText, title: "Prompts", subtitle: "Global system prompts per role." },
@@ -82,7 +82,7 @@
 
     {#if section === "appearance"}
       <section class="card">
-        <SettingRow label="Theme" hint="System follows your macOS appearance.">
+        <SettingRow label="Theme" hint="System follows your OS appearance.">
           <div class="themes">
             {#each THEMES as t (t.id)}
               <button class="theme-opt" class:active={theme.pref === t.id} onclick={() => setTheme(t.id)}>
