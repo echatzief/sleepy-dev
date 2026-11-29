@@ -33,24 +33,30 @@
 :root,
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #15161b;
-  --bg-sidebar: #111216;
-  --bg-elev: #1b1c22;
-  --bg-elev-2: #22232a;
-  --bg-hover: #26272f;
-  --bg-active: #2d2e38;
-  --bg-sunken: #101115;
-  --border: #282931;
-  --border-strong: #363742;
-  --text: #e8e8ed;
-  --text-dim: #a3a4b0;
-  --text-faint: #6e6f7c;
+  /* Linear-style: near-black, neutral (untinted) grays, hairline borders. */
+  --bg: #0e0f10;
+  --bg-sidebar: #08090a;
+  --bg-elev: #141516;
+  --bg-elev-2: #1a1b1d;
+  --bg-hover: #1d1e21;
+  --bg-active: #232427;
+  --bg-sunken: #0a0b0c;
+  --border: #1f2023;
+  --border-strong: #2b2c30;
+  --text: #f7f8f8;
+  --text-dim: #a1a4ab;
+  --text-faint: #6a6d74;
 
-  --accent: #8b93f5;
+  --accent: #7c83f2;
   --accent-strong: #5e6ad2;
-  --accent-hover: #6e79e0;
-  --accent-bg: rgba(110, 121, 224, 0.16);
+  --accent-hover: #6b76dc;
+  --accent-bg: rgba(113, 112, 255, 0.14);
   --accent-fg: #ffffff;
+
+  /* Primary action: Linear's light-on-black button. */
+  --primary-bg: #f7f8f8;
+  --primary-hover: #ffffff;
+  --primary-fg: #08090a;
 
   --info: #5ea2f7;
   --info-bg: rgba(94, 162, 247, 0.14);
@@ -69,13 +75,13 @@
   --del-bg: rgba(240, 113, 120, 0.11);
   --del-num-bg: rgba(240, 113, 120, 0.2);
 
-  --overlay: rgba(5, 5, 8, 0.6);
-  --shadow-xs: 0 1px 1px rgba(0, 0, 0, 0.25);
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(255, 255, 255, 0.02);
-  --shadow-md: 0 4px 14px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.3);
-  --shadow-lg: 0 18px 50px rgba(0, 0, 0, 0.5), 0 4px 12px rgba(0, 0, 0, 0.3);
-  --ring: 0 0 0 3px rgba(110, 121, 224, 0.35);
-  --scrollbar: #34353f;
+  --overlay: rgba(0, 0, 0, 0.65);
+  --shadow-xs: none;
+  --shadow-sm: none;
+  --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 16px 48px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  --ring: 0 0 0 2px rgba(113, 112, 255, 0.45);
+  --scrollbar: #2a2b2f;
 }
 
 /* ---------- light ---------- */
@@ -99,6 +105,10 @@
   --accent-hover: #4f5bc4;
   --accent-bg: rgba(94, 106, 210, 0.1);
   --accent-fg: #ffffff;
+
+  --primary-bg: #0e0f10;
+  --primary-hover: #26272b;
+  --primary-fg: #ffffff;
 
   --info: #2f7de1;
   --info-bg: rgba(47, 125, 225, 0.1);
@@ -214,7 +224,7 @@ button {
   padding: 0 12px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  background: var(--bg-elev);
+  background: var(--bg-elev-2);
   box-shadow: var(--shadow-xs);
   cursor: pointer;
   white-space: nowrap;
@@ -238,14 +248,21 @@ button:disabled {
   cursor: default;
 }
 button.primary {
+  background: var(--primary-bg);
+  border-color: transparent;
+  color: var(--primary-fg);
+  box-shadow: none;
+}
+button.primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+/* Brand-colored call to action, used sparingly. */
+button.accent {
   background: var(--accent-strong);
   border-color: transparent;
   color: var(--accent-fg);
-  box-shadow:
-    var(--shadow-xs),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
-button.primary:hover:not(:disabled) {
+button.accent:hover:not(:disabled) {
   background: var(--accent-hover);
 }
 button.danger {
@@ -274,6 +291,12 @@ button.small {
 button.icon-btn {
   width: 30px;
   padding: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-dim);
+}
+button.icon-btn:hover:not(:disabled) {
+  color: var(--text);
 }
 button.icon-btn.small {
   width: 24px;
