@@ -1,4 +1,16 @@
 <script lang="ts">
+  import {
+    ChevronRight,
+    Ellipsis,
+    ExternalLink,
+    FolderOpen,
+    GitBranch,
+    MoveRight,
+    Square,
+    Trash2,
+    Archive,
+    FolderX,
+  } from "@lucide/svelte";
   import { openPath, openUrl } from "@tauri-apps/plugin-opener";
   import { goto } from "$app/navigation";
   import { api } from "$lib/api";
@@ -7,6 +19,7 @@
   import { deleteRun as deleteRunFromStore } from "$lib/stores.svelte";
   import { toast } from "$lib/toast.svelte";
   import type { Run } from "$lib/types";
+  import Dropdown from "../Dropdown.svelte";
   import StatusBadge from "../StatusBadge.svelte";
 
   let { run }: { run: Run } = $props();
@@ -66,124 +79,140 @@
 </script>
 
 <header class="header">
+  <div class="crumbs">
+    <a href="/">Runs</a>
+    <ChevronRight size={12} />
+    <a href="/repos/{run.repoId}">{run.repoName}</a>
+  </div>
   <div class="row top">
     <h1 class="truncate" title={run.title}>{run.title}</h1>
     <StatusBadge status={run.status} />
     <span class="spacer"></span>
     {#if run.prUrl}
-      <button class="primary small" onclick={() => run.prUrl && openUrl(run.prUrl)}>Open PR ↗</button>
-    {/if}
-    {#if run.workspacePath}
-      <button class="small" onclick={openWorkspace}>Open workspace</button>
+      <button onclick={() => run.prUrl && openUrl(run.prUrl)}><ExternalLink size={14} /> Open PR</button>
     {/if}
     {#if isWorking(run.status)}
-      <button class="small" onclick={() => act(() => api.cancelStage(run.id), "Stage cancelled")} disabled={busy}>
-        Cancel stage
+      <button onclick={() => act(() => api.cancelStage(run.id), "Stage cancelled")} disabled={busy}>
+        <Square size={12} /> Cancel stage
       </button>
     {/if}
-    {#if canDeleteWorkspace}
-      <button class="small danger" onclick={deleteWorkspace} disabled={busy}>Delete workspace</button>
+    {#if run.workspacePath}
+      <button class="icon-btn" onclick={openWorkspace} title="Open workspace in Finder"><FolderOpen size={15} /></button>
     {/if}
-    {#if isTerminal(run.status)}
-      <button class="small danger" onclick={deleteRun} disabled={busy}>Delete run</button>
-    {/if}
-    {#if !isTerminal(run.status)}
-      <button class="small danger" onclick={abandon} disabled={busy}>Abandon</button>
-    {/if}
+    <Dropdown align="right">
+      {#snippet trigger({ toggle })}
+        <button class="icon-btn" onclick={toggle} title="More actions"><Ellipsis size={16} /></button>
+      {/snippet}
+      {#snippet children({ close })}
+        <button class="menu-item" onclick={() => { showPrompt = !showPrompt; close(); }}>
+          {showPrompt ? "Hide prompt" : "Show prompt"}
+        </button>
+        <div class="menu-sep"></div>
+        {#if !isTerminal(run.status)}
+          <button class="menu-item danger" disabled={busy} onclick={() => { close(); void abandon(); }}>
+            <Archive size={14} /> Abandon run
+          </button>
+        {/if}
+        {#if canDeleteWorkspace}
+          <button class="menu-item danger" disabled={busy} onclick={() => { close(); void deleteWorkspace(); }}>
+            <FolderX size={14} /> Delete workspace
+          </button>
+        {/if}
+        {#if isTerminal(run.status)}
+          <button class="menu-item danger" disabled={busy} onclick={() => { close(); void deleteRun(); }}>
+            <Trash2 size={14} /> Delete run
+          </button>
+        {/if}
+      {/snippet}
+    </Dropdown>
   </div>
-  <div class="meta row wrap">
-    <a href="/repos/{run.repoId}">{run.repoName}</a>
-    <span class="sep">·</span>
-    <span class="mono">{run.baseBranch}</span>
-    <span class="faint">→</span>
-    <span class="mono">{run.branch}</span>
-    {#if run.baseSha}<span class="mono faint" title="base commit">@{run.baseSha.slice(0, 8)}</span>{/if}
-    <span class="sep">·</span>
+  <div class="meta">
+    <span class="branch">
+      <GitBranch size={13} />
+      <span class="mono">{run.baseBranch}</span>
+      <MoveRight size={12} class="faint" />
+      <span class="mono">{run.branch}</span>
+      {#if run.baseSha}<span class="mono faint" title="base commit">@{run.baseSha.slice(0, 8)}</span>{/if}
+    </span>
+    <span class="sep"></span>
     <span title={usageTitle(run.usage)}>
       {tokens(run.usage.input + run.usage.output)} tokens
-      <span class="faint">(+{tokens(run.usage.cacheRead + run.usage.cacheWrite)} cache)</span>
+      <span class="faint">+{tokens(run.usage.cacheRead + run.usage.cacheWrite)} cache</span>
     </span>
-    <span class="sep">·</span>
+    <span class="sep"></span>
     <span>{cost(run.usage.cost)}</span>
-    {#if run.reviewPass > 0}
-      <span class="sep">·</span>
-      <span>review pass {run.reviewPass}</span>
-    {/if}
-    <span class="sep">·</span>
-    <span title={absTime(run.createdAt)}>created {ago(run.createdAt)}</span>
-    <span class="sep">·</span>
-    <button class="link small" onclick={() => (showPrompt = !showPrompt)}>{showPrompt ? "Hide prompt" : "Show prompt"}</button>
+    <span class="sep"></span>
+    <span title={absTime(run.createdAt)}>Created {ago(run.createdAt)}</span>
+    <span class="sep"></span>
+    <button class="link small" onclick={() => (showPrompt = !showPrompt)}>{showPrompt ? "Hide prompt" : "Prompt"}</button>
   </div>
   {#if showPrompt}
-    <div class="prompt">{run.prompt}</div>
-  {/if}
-  {#if run.status === "failed"}
-    <div class="failed">
-      <div class="col grow">
-        <strong>Run failed</strong>
-        <div class="pre">{run.error ?? "Unknown error"}</div>
-      </div>
-      <button class="primary" onclick={() => act(() => api.retryStage(run.id), "Retrying the stage")} disabled={busy}>
-        Retry stage
-      </button>
-    </div>
+    <div class="prompt fade-in">{run.prompt}</div>
   {/if}
 </header>
 
 <style>
   .header {
-    padding: 14px 16px 10px;
+    padding: 16px 20px 14px;
     border-bottom: 1px solid var(--border);
     display: flex;
     flex-direction: column;
     gap: 6px;
     background: var(--bg);
   }
+  .crumbs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--text-faint);
+  }
+  .crumbs a {
+    color: var(--text-faint);
+  }
+  .crumbs a:hover {
+    color: var(--text);
+    text-decoration: none;
+  }
   .top {
     min-width: 0;
+    gap: 10px;
   }
   h1 {
     min-width: 0;
+    font-size: 20px;
   }
   .meta {
-    gap: 6px;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
     font-size: 12px;
     color: var(--text-dim);
   }
+  .branch {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .branch .mono {
+    font-size: 11.5px;
+  }
   .sep {
-    color: var(--text-faint);
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: var(--text-faint);
+    opacity: 0.6;
   }
   .prompt {
+    margin-top: 4px;
     white-space: pre-wrap;
-    padding: 8px 12px;
+    padding: 10px 14px;
     background: var(--bg-elev);
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     max-height: 200px;
     overflow-y: auto;
-  }
-  .failed {
-    display: flex;
-    align-items: flex-start;
-    gap: 12px;
-    padding: 10px 12px;
-    background: var(--err-bg);
-    border: 1px solid var(--err-border);
-    border-radius: var(--radius-sm);
-    color: var(--err);
-  }
-  .failed .pre {
-    white-space: pre-wrap;
-    word-break: break-word;
-    font-family: var(--mono);
-    font-size: 12px;
-    color: var(--text);
-    max-height: 160px;
-    overflow-y: auto;
-  }
-  .grow {
-    flex: 1;
-    min-width: 0;
-    gap: 4px;
   }
 </style>

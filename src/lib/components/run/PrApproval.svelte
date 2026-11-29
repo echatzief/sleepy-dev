@@ -1,47 +1,44 @@
 <script lang="ts">
+  import { ExternalLink, GitBranch, GitPullRequest, GitPullRequestDraft, LoaderCircle, MoveLeft, Pencil } from "@lucide/svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { api } from "$lib/api";
   import { toast } from "$lib/toast.svelte";
   import type { Run } from "$lib/types";
   import Markdown from "../Markdown.svelte";
 
-  let { run }: { run: Run } = $props();
+  // Shows the PR as it will appear on the host. Approval lives in the run's ActionBanner; the
+  // banner opens `editing` here, and stays disabled until edits are saved or discarded.
+  let { run, editing = $bindable(false) }: { run: Run; editing?: boolean } = $props();
 
   const editable = $derived(run.status === "awaiting_pr_approval");
 
-  let edits = $state<{ title?: string; body?: string; draft?: boolean }>({});
-  const title = $derived(edits.title ?? run.prTitle ?? "");
-  const body = $derived(edits.body ?? run.prBody ?? "");
-  const draft = $derived(edits.draft ?? run.prDraft);
-  const dirty = $derived(
-    (edits.title !== undefined && edits.title !== (run.prTitle ?? "")) ||
-      (edits.body !== undefined && edits.body !== (run.prBody ?? "")) ||
-      (edits.draft !== undefined && edits.draft !== run.prDraft),
-  );
-
+  let title = $state("");
+  let body = $state("");
+  let draft = $state(false);
   let view = $state<"write" | "preview" | "split">("split");
   let busy = $state(false);
+
+  // Seed the form whenever editing starts (from here or from the banner).
+  let seeded = false;
+  $effect(() => {
+    if (editing && !seeded) {
+      title = run.prTitle ?? "";
+      body = run.prBody ?? "";
+      draft = run.prDraft;
+      seeded = true;
+    } else if (!editing) seeded = false;
+  });
+
+  $effect(() => {
+    if (!editable && editing) editing = false;
+  });
 
   async function save() {
     busy = true;
     try {
       await api.updatePr(run.id, title.trim(), body, draft);
-      edits = {};
       toast("Pull request text saved", "success");
-    } finally {
-      busy = false;
-    }
-  }
-
-  async function approve() {
-    busy = true;
-    try {
-      if (dirty) {
-        await api.updatePr(run.id, title.trim(), body, draft);
-        edits = {};
-      }
-      await api.approvePr(run.id);
-      toast("Pushing and opening the pull request…", "success");
+      editing = false;
     } finally {
       busy = false;
     }
@@ -49,55 +46,83 @@
 </script>
 
 <div class="pr">
-  {#if run.prUrl}
-    <div class="row opened">
-      <span class="pill done">opened</span>
-      <button class="link" onclick={() => run.prUrl && openUrl(run.prUrl)}>{run.prUrl}</button>
-    </div>
-  {/if}
-
-  {#if !run.prTitle && !run.prBody && !editable}
-    <div class="empty">
-      {run.status === "writing_pr" ? "The PR writer is drafting the pull request…" : "No pull request text yet."}
-    </div>
-  {:else if editable}
-    <label class="field">
-      <span class="label">Title</span>
-      <input type="text" value={title} oninput={(e) => (edits.title = e.currentTarget.value)} />
-    </label>
-    <div class="field grow">
-      <div class="row">
-        <span class="label">Body</span>
-        <span class="spacer"></span>
-        <div class="seg">
-          <button class:active={view === "write"} onclick={() => (view = "write")}>Write</button>
-          <button class:active={view === "split"} onclick={() => (view = "split")}>Split</button>
-          <button class:active={view === "preview"} onclick={() => (view = "preview")}>Preview</button>
+  {#if editing}
+    <div class="form fade-in">
+      <label class="field">
+        <span class="label">Title</span>
+        <input type="text" bind:value={title} />
+      </label>
+      <div class="field">
+        <div class="row">
+          <span class="label">Description</span>
+          <span class="spacer"></span>
+          <div class="segmented">
+            <button class:active={view === "write"} onclick={() => (view = "write")}>Write</button>
+            <button class:active={view === "split"} onclick={() => (view = "split")}>Split</button>
+            <button class:active={view === "preview"} onclick={() => (view = "preview")}>Preview</button>
+          </div>
+        </div>
+        <div class="editor {view}">
+          {#if view !== "preview"}
+            <textarea class="code" bind:value={body} spellcheck="false"></textarea>
+          {/if}
+          {#if view !== "write"}
+            <div class="preview card"><Markdown source={body} /></div>
+          {/if}
         </div>
       </div>
-      <div class="editor {view}">
-        {#if view !== "preview"}
-          <textarea class="code" value={body} oninput={(e) => (edits.body = e.currentTarget.value)} spellcheck="false"
-          ></textarea>
-        {/if}
-        {#if view !== "write"}
-          <div class="preview card"><Markdown source={body} /></div>
-        {/if}
+      <div class="row">
+        <label class="row">
+          <input type="checkbox" bind:checked={draft} />
+          Open as draft
+        </label>
+        <span class="spacer"></span>
+        <button onclick={() => (editing = false)}>Discard</button>
+        <button class="primary" onclick={save} disabled={busy || !title.trim()}>Save</button>
       </div>
     </div>
-    <div class="row">
-      <label class="row">
-        <input type="checkbox" checked={draft} onchange={(e) => (edits.draft = e.currentTarget.checked)} />
-        Open as draft
-      </label>
-      <span class="spacer"></span>
-      <button onclick={save} disabled={!dirty || busy}>Save</button>
-      <button class="primary" onclick={approve} disabled={busy || !title.trim()}>Approve & open PR</button>
+  {:else if !run.prTitle && !run.prBody}
+    <div class="empty">
+      {#if run.status === "writing_pr"}
+        <span class="waiting"><LoaderCircle size={16} class="spin" /> <span class="shimmer">The PR writer is drafting the pull request…</span></span>
+      {:else}
+        No pull request text yet.
+      {/if}
     </div>
   {:else}
-    <h2>{run.prTitle}</h2>
-    {#if run.prDraft}<span class="pill">draft</span>{/if}
-    <div class="preview card"><Markdown source={run.prBody ?? ""} /></div>
+    <article class="pr-card card">
+      <div class="pr-head">
+        <h2>{run.prTitle}</h2>
+        <div class="pr-meta">
+          {#if run.prUrl}
+            <span class="pill done"><GitPullRequest size={12} /> Open</span>
+          {:else if run.prDraft}
+            <span class="pill"><GitPullRequestDraft size={12} /> Draft</span>
+          {:else}
+            <span class="pill accent"><GitPullRequest size={12} /> Ready to open</span>
+          {/if}
+          <span class="dim branches">
+            <GitBranch size={13} />
+            <span class="mono">{run.baseBranch}</span>
+            <MoveLeft size={12} />
+            <span class="mono">{run.branch}</span>
+          </span>
+          <span class="spacer"></span>
+          {#if run.prUrl}
+            <button class="small" onclick={() => run.prUrl && openUrl(run.prUrl)}><ExternalLink size={13} /> View on host</button>
+          {:else if editable}
+            <button class="small" onclick={() => (editing = true)}><Pencil size={13} /> Edit</button>
+          {/if}
+        </div>
+      </div>
+      <div class="pr-body">
+        {#if run.prBody?.trim()}
+          <Markdown source={run.prBody} />
+        {:else}
+          <span class="faint">No description.</span>
+        {/if}
+      </div>
+    </article>
   {/if}
 </div>
 
@@ -105,14 +130,15 @@
   .pr {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 14px 16px 30px;
-    max-width: 1200px;
+    gap: 14px;
+    padding: 20px 24px 48px;
+    max-width: 960px;
+    margin: 0 auto;
   }
-  .opened {
-    padding: 8px 12px;
-    background: var(--ok-bg);
-    border-radius: var(--radius-sm);
+  .form {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
   }
   .editor {
     display: grid;
@@ -132,20 +158,47 @@
     overflow: auto;
     max-height: 640px;
   }
-  .seg {
-    display: inline-flex;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-sm);
+  .pr-card {
     overflow: hidden;
   }
-  .seg button {
-    border: none;
-    border-radius: 0;
-    padding: 2px 9px;
-    font-size: 12px;
-    background: var(--bg-elev);
+  .pr-head {
+    padding: 18px 22px 14px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
   }
-  .seg button.active {
-    background: var(--bg-active);
+  .pr-head h2 {
+    font-size: 19px;
+    letter-spacing: -0.015em;
+  }
+  .pr-meta {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .branches {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .branches .mono {
+    font-size: 11.5px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--accent-bg);
+    color: var(--accent);
+  }
+  .pr-body {
+    padding: 18px 22px 22px;
+    font-size: 14px;
+  }
+  .waiting {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--info);
   }
 </style>

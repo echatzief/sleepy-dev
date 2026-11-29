@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ChevronDown, ChevronRight } from "@lucide/svelte";
   import type { DiffLine, DiffSide, FileDiff, LineComment } from "$lib/types";
 
   let {
@@ -163,7 +164,7 @@
       {@const closed = isCollapsed(f.path)}
       <section class="file card" id="diff-{f.path}">
         <button class="file-head" onclick={() => (collapsed[f.path] = !closed)}>
-          <span class="caret">{closed ? "▸" : "▾"}</span>
+          <span class="caret">{#if closed}<ChevronRight size={14} />{:else}<ChevronDown size={14} />{/if}</span>
           <span class="pill {CHANGE[f.change].tone}">{f.change}</span>
           <span class="mono path">
             {#if f.oldPath && f.oldPath !== f.path}<span class="faint">{f.oldPath} → </span>{/if}{f.path}
@@ -241,6 +242,10 @@
     display: flex;
     flex-direction: column;
     gap: 1px;
+    padding: 6px;
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
   }
   .files-head {
     display: flex;
@@ -249,9 +254,13 @@
   }
   .file-link {
     width: 100%;
+    height: 28px;
+    justify-content: flex-start;
     background: none;
     border-color: transparent;
-    padding: 3px 6px;
+    box-shadow: none;
+    font-weight: 400;
+    padding: 0 6px;
     font-size: 12px;
     gap: 6px;
   }
@@ -283,10 +292,14 @@
   }
   .file-head {
     width: 100%;
+    height: 38px;
+    justify-content: flex-start;
     border: none;
+    border-bottom: 1px solid var(--border);
     border-radius: 0;
+    box-shadow: none;
     background: var(--bg-elev-2);
-    padding: 6px 10px;
+    padding: 0 12px;
     position: sticky;
     top: 0;
     z-index: 1;
@@ -297,7 +310,7 @@
     text-overflow: ellipsis;
   }
   .caret {
-    width: 10px;
+    display: inline-flex;
     color: var(--text-faint);
   }
   .pad {
@@ -356,8 +369,8 @@
     font-size: 11.5px;
   }
   .comment-row td {
-    padding: 6px 10px 6px 100px;
-    background: var(--bg);
+    padding: 8px 12px 8px 100px;
+    background: var(--bg-sunken);
     border-top: 1px solid var(--border);
     border-bottom: 1px solid var(--border);
     font-family: var(--font);
