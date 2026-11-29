@@ -33,7 +33,6 @@ thiserror = "2"
 bollard = "0.21"
 rusqlite = { version = "0.43", features = ["bundled"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
-keyring = "4"
 toml = "1"
 json5 = "1"
 chrono = { version = "0.4", features = ["serde"] }

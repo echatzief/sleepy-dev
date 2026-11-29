@@ -574,7 +574,23 @@ pub fn https_remote_url(url: &str) -> Result<String> {
                 "https"
             };
             let port = parsed.port.map(|p| format!(":{p}")).unwrap_or_default();
-            format!("{scheme}://{host}{port}/{}.git", parsed.path)
+            // Azure's HTTPS clone URLs carry no `.git` suffix.
+            let suffix = if parsed.host == "dev.azure.com" {
+                ""
+            } else {
+                ".git"
+            };
+            format!("{scheme}://{host}{port}/{}{suffix}", parsed.path)
+        }
+        RemoteScheme::Ssh | RemoteScheme::Git if parsed.host == "ssh.dev.azure.com" => {
+            // v3/{org}/{project}/{repo} -> dev.azure.com/{org}/{project}/_git/{repo}
+            let segs: Vec<&str> = parsed.path.split('/').filter(|s| !s.is_empty()).collect();
+            match segs.as_slice() {
+                ["v3", org, project, repo] => {
+                    format!("https://dev.azure.com/{org}/{project}/_git/{repo}")
+                }
+                _ => bail!("unsupported Azure DevOps SSH URL: {url}"),
+            }
         }
         RemoteScheme::Ssh | RemoteScheme::Git => {
             let host = if host == "ssh.github.com" {

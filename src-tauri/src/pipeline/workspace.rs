@@ -286,12 +286,12 @@ impl Orchestrator {
 pub(crate) async fn host_token(account_id: Id) -> Result<String> {
     tokio::task::spawn_blocking(move || secrets::get_host_token(account_id))
         .await
-        .context("Keychain task panicked")?
+        .context("secret store task panicked")?
 }
 
 fn pr_noun(kind: HostKind) -> &'static str {
     match kind {
-        HostKind::Github => "pull request",
+        HostKind::Github | HostKind::Azure => "pull request",
         HostKind::Gitlab => "merge request",
     }
 }

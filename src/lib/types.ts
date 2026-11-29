@@ -64,7 +64,7 @@ export interface ModelInfo {
   costOutput: number | null;
 }
 
-export type HostKind = "github" | "gitlab";
+export type HostKind = "github" | "gitlab" | "azure";
 
 export interface HostAccount {
   id: Id;
