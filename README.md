@@ -14,6 +14,8 @@ Prepare → Planner → [you: approve / edit / feedback]
         → PR writer → [you: edit title/body, draft?] → push + open PR/MR
 ```
 
+Plan, Review and Pull request can be turned off per run. Without a pull request, approving the changes pushes the branch only.
+
 ## Layout
 
 | Path | Purpose |

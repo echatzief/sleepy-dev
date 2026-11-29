@@ -12,7 +12,7 @@
   import StageLog from "$lib/components/run/StageLog.svelte";
   import { cost, stageDuration, stageLabel, tokens, usageTitle } from "$lib/format";
   import { runs, subscribeRun } from "$lib/stores.svelte";
-  import type { Id, RunDetail, RunStatus } from "$lib/types";
+  import type { Id, Run, RunDetail, RunStatus } from "$lib/types";
 
   type Tab = "log" | "plan" | "changes" | "pr" | "history";
 
@@ -29,15 +29,16 @@
   const stages = $derived(detail ? [...detail.stages].sort((a, b) => a.id - b.id) : []);
   const stage = $derived(stages.find((s) => s.id === pinnedStage) ?? stages[stages.length - 1] ?? null);
 
-  function defaultTab(status: RunStatus): Tab {
-    switch (status) {
+  function defaultTab(r: Run): Tab {
+    switch (r.status) {
       case "awaiting_plan_review":
         return "plan";
       case "awaiting_change_review":
         return "changes";
       case "awaiting_pr_approval":
-      case "completed":
         return "pr";
+      case "completed":
+        return r.overrides.stages.pullRequest ? "pr" : "log";
       default:
         return "log";
     }
@@ -51,7 +52,7 @@
       error = null;
       if (d.run.status !== lastStatus) {
         lastStatus = d.run.status;
-        tab = defaultTab(d.run.status);
+        tab = defaultTab(d.run);
         pinnedStage = null;
       }
     } catch (e) {
@@ -85,7 +86,9 @@
     if (!detail || !run) return [] as T[];
     const s = run.status;
     const hasImpl = stages.some((x) => x.kind === "implementer");
-    const hasPr = !!run.prTitle || ["writing_pr", "awaiting_pr_approval", "pushing", "completed"].includes(s);
+    const hasPr =
+      run.overrides.stages.pullRequest &&
+      (!!run.prTitle || ["writing_pr", "awaiting_pr_approval", "pushing", "completed"].includes(s));
     const historyCount = detail.feedback.length + detail.planVersions.filter((p) => p.feedback).length;
     const latestPlan = detail.planVersions.length ? Math.max(...detail.planVersions.map((p) => p.version)) : 0;
     const list: T[] = [
@@ -121,7 +124,7 @@
 {:else}
   <div class="run">
     <RunHeader {run} />
-    <PipelineStepper {stages} runStatus={run.status} selected={tab === "log" ? (stage?.id ?? null) : null} onselect={selectStage} />
+    <PipelineStepper {stages} runStatus={run.status} runStages={run.overrides.stages} selected={tab === "log" ? (stage?.id ?? null) : null} onselect={selectStage} />
     <ActionBanner {run} {prEditing} onplan={openPlan} onpredit={editPr} onshow={(t) => (tab = t)} />
     <div class="tabs">
       {#each tabs as t (t.id)}

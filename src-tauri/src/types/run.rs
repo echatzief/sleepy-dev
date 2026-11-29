@@ -57,6 +57,27 @@ pub struct RunOverrides {
     pub roles: RoleModelOverrides,
     pub prompts: RunPromptOverrides,
     pub review_max_passes: Option<u32>,
+    #[serde(default)]
+    pub stages: RunStages,
+}
+
+/// Optional pipeline stages of a run. The implementer always runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunStages {
+    pub planner: bool,
+    pub reviewer: bool,
+    pub pull_request: bool,
+}
+
+impl Default for RunStages {
+    fn default() -> Self {
+        Self {
+            planner: true,
+            reviewer: true,
+            pull_request: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,4 +144,29 @@ pub struct RunDetail {
     pub findings: Vec<Finding>,
     pub validations: Vec<ValidationResult>,
     pub feedback: Vec<ChangeFeedback>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_overrides_default_to_all_stages() {
+        let o: RunOverrides =
+            serde_json::from_str(r#"{"roles":{},"prompts":{},"reviewMaxPasses":null}"#).unwrap();
+        assert_eq!(o.stages, RunStages::default());
+        assert!(o.stages.planner && o.stages.reviewer && o.stages.pull_request);
+    }
+
+    #[test]
+    fn stages_round_trip() {
+        let s = RunStages {
+            planner: false,
+            reviewer: true,
+            pull_request: false,
+        };
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(json.contains("\"pullRequest\":false"));
+        assert_eq!(serde_json::from_str::<RunStages>(&json).unwrap(), s);
+    }
 }

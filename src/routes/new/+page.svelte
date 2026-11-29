@@ -29,6 +29,7 @@
     roles: { planner: null, implementer: null, reviewer: null, prWriter: null },
     prompts: { planner: null, implementer: null, reviewer: null, prWriter: null },
     reviewMaxPasses: null,
+    stages: { planner: true, reviewer: true, pullRequest: true },
   });
 
   const repo = $derived(repos.list.find((r) => r.id === repoId) ?? null);
@@ -80,6 +81,7 @@
     Object.values(overrides.roles).filter(Boolean).length +
       Object.values(overrides.prompts).filter((p) => p?.trim()).length +
       (overrides.reviewMaxPasses !== null ? 1 : 0) +
+      Object.values(overrides.stages).filter((on) => !on).length +
       (title.trim() ? 1 : 0),
   );
 
@@ -124,7 +126,11 @@
   {:else}
     <div class="intro">
       <h1>What should the agent build?</h1>
-      <p class="dim">The planner starts right away — you review the plan before any code is written.</p>
+      {#if overrides.stages.planner}
+        <p class="dim">The planner starts right away — you review the plan before any code is written.</p>
+      {:else}
+        <p class="dim">The implementer starts right away — your prompt is the plan.</p>
+      {/if}
     </div>
 
     <div class="composer">
@@ -184,9 +190,25 @@
           <input type="text" bind:value={title} placeholder="Derived from the prompt" />
         </label>
         <div class="field">
+          <span class="label">Stages</span>
+          <div class="stages">
+            <label><input type="checkbox" bind:checked={overrides.stages.planner} /> Plan</label>
+            <label><input type="checkbox" checked disabled /> Implement</label>
+            <label><input type="checkbox" bind:checked={overrides.stages.reviewer} /> Review</label>
+            <label><input type="checkbox" bind:checked={overrides.stages.pullRequest} /> Pull request</label>
+          </div>
+          {#if !overrides.stages.planner}
+            <span class="dim small">Your prompt is used as the plan.</span>
+          {/if}
+          {#if !overrides.stages.pullRequest}
+            <span class="dim small">Approving the changes pushes the branch without opening a PR.</span>
+          {/if}
+        </div>
+        <div class="field">
           <span class="label">Models & thinking</span>
           <RoleModelsEditor bind:roles={overrides.roles} nullable {inherited} />
         </div>
+        {#if overrides.stages.reviewer}
         <label class="field passes">
           <span class="label">Review max passes</span>
           <input
@@ -200,6 +222,7 @@
             placeholder={inheritedPasses ? `inherit (${inheritedPasses})` : "inherit"}
           />
         </label>
+        {/if}
         <div class="field">
           <span class="label">System prompt overrides</span>
           <span class="hint">Empty = inherit (repo file → repo prompt → global prompt).</span>
@@ -226,6 +249,16 @@
 </div>
 
 <style>
+  .stages {
+    display: flex;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .stages label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
   .composer-page {
     max-width: 760px;
     margin: 0 auto;

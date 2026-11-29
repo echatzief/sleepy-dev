@@ -86,9 +86,9 @@
       <button
         class="primary"
         disabled={busy}
-        onclick={() => act(() => api.approveChanges(run.id), "Changes approved — writing the PR")}
+        onclick={() => act(() => api.approveChanges(run.id), run.overrides.stages.pullRequest ? "Changes approved — writing the PR" : "Changes approved — pushing the branch")}
       >
-        <Check size={14} strokeWidth={2.5} /> Approve changes
+        <Check size={14} strokeWidth={2.5} /> {run.overrides.stages.pullRequest ? "Approve changes" : "Approve & push branch"}
       </button>
     </div>
   </div>
@@ -134,6 +134,14 @@
     </div>
     <div class="actions">
       <button class="primary" onclick={() => run.prUrl && openUrl(run.prUrl)}><ExternalLink size={14} /> Open PR</button>
+    </div>
+  </div>
+{:else if run.status === "completed" && !run.overrides.stages.pullRequest}
+  <div class="banner done fade-in">
+    <span class="icon"><CircleCheck size={18} /></span>
+    <div class="text">
+      <strong>Branch pushed</strong>
+      <span class="dim truncate">{run.branch}</span>
     </div>
   </div>
 {/if}
