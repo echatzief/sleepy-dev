@@ -144,8 +144,8 @@ struct Job {
     task: String,
     expected: Vec<String>,
     configured_validation: Vec<String>,
-    /// Commit message for kept changes; `None` discards workspace changes.
-    commit_message: Option<String>,
+    /// Whether to keep workspace changes as a commit; `false` discards them.
+    commit: bool,
     plan_feedback: Option<String>,
 }
 
@@ -295,8 +295,9 @@ impl Orchestrator {
         }
         let collected = outcome?;
 
-        let end_sha = match &job.commit_message {
-            Some(message) => match git::commit_all(&workspace, message).await? {
+        let end_sha = if job.commit {
+            let message = commit_message(step, &run.title, &collected);
+            match git::commit_all(&workspace, &message).await? {
                 Some(sha) => {
                     ctx.log("info", format!("committed {}", short(&sha)));
                     sha
@@ -305,24 +306,23 @@ impl Orchestrator {
                     ctx.log("info", "no changes to commit");
                     start_sha.clone()
                 }
-            },
-            None => {
-                if !git::diff_text(&workspace, &start_sha)
-                    .await?
-                    .trim()
-                    .is_empty()
-                {
-                    ctx.log(
-                        "warn",
-                        format!(
-                            "discarding workspace changes made by the {}",
-                            job.role.as_str()
-                        ),
-                    );
-                }
-                git::reset_hard(&workspace, &start_sha).await?;
-                start_sha.clone()
             }
+        } else {
+            if !git::diff_text(&workspace, &start_sha)
+                .await?
+                .trim()
+                .is_empty()
+            {
+                ctx.log(
+                    "warn",
+                    format!(
+                        "discarding workspace changes made by the {}",
+                        job.role.as_str()
+                    ),
+                );
+            }
+            git::reset_hard(&workspace, &start_sha).await?;
+            start_sha.clone()
         };
         self.persist(ctx, step, &job, collected).await?;
         Ok(Some(end_sha))
@@ -501,7 +501,6 @@ impl Orchestrator {
             branch: run.branch.clone(),
         };
         let validation = validation_commands(repo, base_config);
-        let commit = Some(run.title.trim().to_owned());
         let current_diff = || async {
             let diff = git::diff_text(workspace, base_sha).await?;
             anyhow::Ok(Some(diff).filter(|d| !d.trim().is_empty()))
@@ -533,7 +532,7 @@ impl Orchestrator {
                     task: tasks::planner_task(&ctx, &input),
                     expected: vec![tasks::PLAN_FILE.into()],
                     configured_validation: Vec::new(),
-                    commit_message: None,
+                    commit: false,
                     plan_feedback: params
                         .plan_feedback
                         .clone()
@@ -556,7 +555,7 @@ impl Orchestrator {
                     task: tasks::implementer_task(&ctx, &input),
                     expected,
                     configured_validation: validation,
-                    commit_message: commit,
+                    commit: true,
                     plan_feedback: None,
                 }
             }
@@ -585,7 +584,7 @@ impl Orchestrator {
                     task: tasks::reviewer_task(&ctx, &input),
                     expected,
                     configured_validation: validation,
-                    commit_message: commit,
+                    commit: true,
                     plan_feedback: None,
                 }
             }
@@ -602,7 +601,7 @@ impl Orchestrator {
                     task: tasks::pr_writer_task(&ctx, &input),
                     expected: vec![tasks::PR_FILE.into()],
                     configured_validation: Vec::new(),
-                    commit_message: None,
+                    commit: false,
                     plan_feedback: None,
                 }
             }
@@ -899,6 +898,28 @@ fn feedback_text(fb: &ChangeFeedback) -> String {
         s.push_str(&format!("{}:{}: {}", c.file, c.line, c.body.trim()));
     }
     s
+}
+
+/// Builds a distinct commit message per stage: the run title as the subject
+/// (prefixed with the review pass for reviewer stages), followed by the agent's
+/// own summary as the body, so each commit in a PR is meaningful and unique.
+fn commit_message(step: &Step, title: &str, collected: &Collected) -> String {
+    let title = title.trim();
+    let subject = match step {
+        Step::Reviewer(pass) => format!("Review pass {pass}: {title}"),
+        _ => title.to_owned(),
+    };
+    let summary = match collected {
+        Collected::Implementation { summary, .. } | Collected::Review { summary, .. } => {
+            summary.trim()
+        }
+        _ => "",
+    };
+    if summary.is_empty() {
+        subject
+    } else {
+        format!("{subject}\n\n{summary}")
+    }
 }
 
 fn short(sha: &str) -> &str {
