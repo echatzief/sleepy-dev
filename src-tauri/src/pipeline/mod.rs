@@ -840,10 +840,8 @@ impl Orchestrator {
                         &format!("{}\n{}", run.title, run.pr_url.unwrap_or_default()),
                     );
                 } else {
-                    self.sink.notify(
-                        "Branch pushed",
-                        &format!("{}\n{}", run.title, run.branch),
-                    );
+                    self.sink
+                        .notify("Branch pushed", &format!("{}\n{}", run.title, run.branch));
                 }
                 Ok(None)
             }
