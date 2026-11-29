@@ -129,11 +129,13 @@ enum Collected {
     },
     Implementation {
         summary: String,
+        commit_subject: String,
         reported: Option<Vec<ReportedCommand>>,
     },
     Review {
         findings: Vec<NewFinding>,
         summary: String,
+        commit_subject: String,
         reported: Option<Vec<ReportedCommand>>,
     },
     Pr(PrArtifact),
@@ -441,7 +443,9 @@ impl Orchestrator {
                 ctx.log("info", format!("plan version {} saved", pv.version));
                 self.apply_change_type(&ctx.run_id, change_type).await?;
             }
-            Collected::Implementation { summary, reported } => {
+            Collected::Implementation {
+                summary, reported, ..
+            } => {
                 ctx.log("summary", summary);
                 record_reported(reported).await?;
             }
@@ -449,6 +453,7 @@ impl Orchestrator {
                 findings,
                 summary,
                 reported,
+                ..
             } => {
                 let Step::Reviewer(pass) = step else {
                     bail!("review output from a non-review stage")
@@ -546,7 +551,10 @@ impl Orchestrator {
                     diff: current_diff().await?,
                     validation_commands: validation.clone(),
                 };
-                let mut expected = vec![tasks::IMPLEMENTATION_SUMMARY_FILE.to_owned()];
+                let mut expected = vec![
+                    tasks::IMPLEMENTATION_SUMMARY_FILE.to_owned(),
+                    tasks::COMMIT_SUBJECT_FILE.to_owned(),
+                ];
                 if validation.is_empty() {
                     expected.push(tasks::VALIDATION_COMMANDS_FILE.into());
                 }
@@ -575,6 +583,7 @@ impl Orchestrator {
                 let mut expected = vec![
                     tasks::findings_file(*pass),
                     tasks::review_summary_file(*pass),
+                    tasks::COMMIT_SUBJECT_FILE.to_owned(),
                 ];
                 if validation.is_empty() {
                     expected.push(tasks::VALIDATION_COMMANDS_FILE.into());
@@ -792,7 +801,13 @@ fn collect(job: &Job, dir: &Path) -> Result<Collected, Problems> {
                 .map_err(|p| problems.extend(p))
                 .ok();
             let reported = reported(&mut problems);
-            summary.map(|summary| Collected::Implementation { summary, reported })
+            let commit_subject = artifacts::read(dir, tasks::COMMIT_SUBJECT_FILE)
+                .unwrap_or_default();
+            summary.map(|summary| Collected::Implementation {
+                summary,
+                commit_subject,
+                reported,
+            })
         }
         Role::Reviewer => {
             let pass_files = job
@@ -815,10 +830,13 @@ fn collect(job: &Job, dir: &Path) -> Result<Collected, Problems> {
                 .map_err(|p| problems.extend(p))
                 .ok();
             let reported = reported(&mut problems);
+            let commit_subject = artifacts::read(dir, tasks::COMMIT_SUBJECT_FILE)
+                .unwrap_or_default();
             match (findings, summary) {
                 (Some(findings), Some(summary)) => Some(Collected::Review {
                     findings,
                     summary,
+                    commit_subject,
                     reported,
                 }),
                 _ => None,
@@ -900,26 +918,31 @@ fn feedback_text(fb: &ChangeFeedback) -> String {
     s
 }
 
-/// Builds a distinct commit message per stage: the run title as the subject
-/// (prefixed with the review pass for reviewer stages), followed by the agent's
-/// own summary as the body, so each commit in a PR is meaningful and unique.
-fn commit_message(step: &Step, title: &str, collected: &Collected) -> String {
-    let title = title.trim();
-    let subject = match step {
-        Step::Reviewer(pass) => format!("Review pass {pass}: {title}"),
-        _ => title.to_owned(),
-    };
-    let summary = match collected {
-        Collected::Implementation { summary, .. } | Collected::Review { summary, .. } => {
-            summary.trim()
-        }
+/// Builds a short, single-line commit subject per stage. Each agent reports its
+/// own concise subject; we fall back to the run title (first line, truncated)
+/// when it is missing so every commit still has a meaningful message.
+fn commit_message(_step: &Step, title: &str, collected: &Collected) -> String {
+    let reported = match collected {
+        Collected::Implementation { commit_subject, .. }
+        | Collected::Review { commit_subject, .. } => commit_subject.trim(),
         _ => "",
     };
-    if summary.is_empty() {
-        subject
-    } else {
-        format!("{subject}\n\n{summary}")
+    let subject = reported.lines().next().unwrap_or_default().trim();
+    if !subject.is_empty() {
+        return truncate_subject(subject);
     }
+    let fallback = title.trim().lines().next().unwrap_or_default().trim();
+    truncate_subject(fallback)
+}
+
+/// Clamps a commit subject to a sensible one-line length on a char boundary.
+fn truncate_subject(s: &str) -> String {
+    const MAX: usize = 72;
+    if s.chars().count() <= MAX {
+        return s.to_owned();
+    }
+    let truncated: String = s.chars().take(MAX - 1).collect();
+    format!("{}\u{2026}", truncated.trim_end())
 }
 
 fn short(sha: &str) -> &str {

@@ -6,6 +6,7 @@ use crate::types::{ChangeFeedback, DiffSide, Finding, FindingStatus, Severity, V
 pub const PLAN_FILE: &str = "plan.md";
 pub const CHANGE_TYPE_FILE: &str = "change-type.txt";
 pub const IMPLEMENTATION_SUMMARY_FILE: &str = "implementation-summary.md";
+pub const COMMIT_SUBJECT_FILE: &str = "commit-subject.txt";
 pub const VALIDATION_COMMANDS_FILE: &str = "validation-commands.json";
 pub const PR_FILE: &str = "pr.json";
 
@@ -133,7 +134,7 @@ pub fn implementer_task(run: &RunContext, input: &ImplementerInput) -> String {
     validation_contract(&mut m, &input.validation_commands);
     let _ = write!(
         m,
-        "## Output contract (required)\n\n- Write `{CONTAINER_ARTIFACTS}/{IMPLEMENTATION_SUMMARY_FILE}`: a Markdown summary of what you changed (by file), deviations from the plan and why, the verification you ran and its results, and anything the reviewer should look at closely.\n"
+        "## Output contract (required)\n\n- Write `{CONTAINER_ARTIFACTS}/{IMPLEMENTATION_SUMMARY_FILE}`: a Markdown summary of what you changed (by file), deviations from the plan and why, the verification you ran and its results, and anything the reviewer should look at closely.\n- Write `{CONTAINER_ARTIFACTS}/{COMMIT_SUBJECT_FILE}`: a single short imperative commit subject (one line, max ~60 characters, e.g. `Add optional run stages`). No body, no trailing period.\n"
     );
     if input.validation_commands.is_empty() {
         validation_commands_contract(&mut m);
@@ -178,7 +179,8 @@ pub fn reviewer_task(run: &RunContext, input: &ReviewerInput) -> String {
          1. Write `{CONTAINER_ARTIFACTS}/{findings}` with exactly this JSON shape:\n\n\
          ```json\n{{\"findings\": [{{\"severity\": \"critical|major|minor|nit\", \"file\": \"path/relative/to/repo\" or null, \"line\": 42 or null, \"title\": \"short title\", \"description\": \"what is wrong and why it matters\", \"status\": \"fixed|dismissed|open\", \"reason\": \"why dismissed / why still open\" or null}}]}}\n```\n\n\
          Include every finding you fixed, dismissed or left open. `reason` is required for `dismissed` and `open`. Use `{{\"findings\": []}}` if the change needs nothing.\n\
-         2. Write `{CONTAINER_ARTIFACTS}/{summary}`: a short Markdown summary of the review — overall assessment, what you fixed, what remains.\n",
+         2. Write `{CONTAINER_ARTIFACTS}/{summary}`: a short Markdown summary of the review — overall assessment, what you fixed, what remains.\n\
+         3. Write `{CONTAINER_ARTIFACTS}/{COMMIT_SUBJECT_FILE}`: a single short imperative commit subject (one line, max ~60 characters, e.g. `Fix diff parsing`). No body, no trailing period.\n",
         findings = findings_file(pass),
         summary = review_summary_file(pass),
     );
