@@ -934,7 +934,10 @@ fn container_gitfile(common: &Path, git_dir: &Path) -> Option<String> {
         .components()
         .map(|c| c.as_os_str().to_string_lossy())
         .collect();
-    Some(format!("gitdir: {CONTAINER_GIT_COMMON}/{}\n", rel.join("/")))
+    Some(format!(
+        "gitdir: {CONTAINER_GIT_COMMON}/{}\n",
+        rel.join("/")
+    ))
 }
 
 fn feedback_text(fb: &ChangeFeedback) -> String {
