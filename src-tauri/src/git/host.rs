@@ -288,6 +288,9 @@ fn account_repo_path(account: &HostAccount, remote_url: &str) -> Result<String> 
     Ok(path)
 }
 
+/// Retries for a freshly pushed branch GitHub can't read yet (2+4+8+16+32 s worst case).
+const GITHUB_REF_RETRIES: u32 = 5;
+
 #[allow(clippy::too_many_arguments)]
 async fn github_pull_request(
     account: &HostAccount,
@@ -304,10 +307,27 @@ async fn github_pull_request(
     let url = api(&account.api_url, &format!("/repos/{repo}/pulls"))?;
     let payload =
         json!({ "title": title, "head": head, "base": base, "body": body, "draft": draft });
-    match send(kind, token, Method::POST, url, Some(payload))
-        .await
-        .with_context(|| what.clone())?
-    {
+    // Right after a push GitHub may not have registered the new branch yet and rejects the PR
+    // with 422 "not all refs are readable". That clears within seconds, so retry with backoff.
+    let mut attempt = 0;
+    let result = loop {
+        let r = send(kind, token, Method::POST, url.clone(), Some(payload.clone()))
+            .await
+            .with_context(|| what.clone())?;
+        match r {
+            Err(err)
+                if err.status == StatusCode::UNPROCESSABLE_ENTITY
+                    && err.message.contains("not all refs are readable")
+                    && attempt < GITHUB_REF_RETRIES =>
+            {
+                attempt += 1;
+                tracing::info!(repo, head, attempt, "pushed branch not readable yet; retrying");
+                tokio::time::sleep(Duration::from_secs(1 << attempt)).await;
+            }
+            r => break r,
+        }
+    };
+    match result {
         Ok(pr) => web_url(&pr, "html_url").with_context(|| what.clone()),
         Err(err) if err.status == StatusCode::UNPROCESSABLE_ENTITY => {
             let owner = repo.split('/').next().unwrap_or_default();
