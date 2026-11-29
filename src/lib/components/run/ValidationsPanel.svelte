@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ago, STAGE_LABEL } from "$lib/format";
+  import { ago, stageLabel } from "$lib/format";
   import type { Stage, ValidationResult } from "$lib/types";
 
   let { validations, stages }: { validations: ValidationResult[]; stages: Stage[] } = $props();
@@ -11,7 +11,7 @@
       .sort((a, b) => b[0] - a[0])
       .map(([stageId, list]) => {
         const s = stages.find((x) => x.id === stageId);
-        const label = !s ? `Stage ${stageId}` : s.kind === "reviewer" ? `Reviewer pass ${s.iteration}` : `${STAGE_LABEL[s.kind]} #${s.iteration}`;
+        const label = s ? stageLabel(s) : `Stage ${stageId}`;
         return { stageId, label, list, ok: list.every((v) => v.ok) };
       });
   });
@@ -64,7 +64,7 @@
   .output {
     margin: 0 12px 10px;
     padding: 8px 10px;
-    background: var(--bg);
+    background: var(--bg-sunken);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     max-height: 400px;

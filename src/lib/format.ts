@@ -92,6 +92,12 @@ export const STAGE_LABEL: Record<StageKind, string> = {
   push: "Push",
 };
 
+/** "Reviewer pass 2", "Implementer #3", "Planner". */
+export function stageLabel(s: Pick<Stage, "kind" | "iteration">): string {
+  if (s.kind === "reviewer") return `Reviewer pass ${s.iteration}`;
+  return s.iteration > 1 ? `${STAGE_LABEL[s.kind]} #${s.iteration}` : STAGE_LABEL[s.kind];
+}
+
 export const ROLE_LABEL = {
   planner: "Planner",
   implementer: "Implementer",
