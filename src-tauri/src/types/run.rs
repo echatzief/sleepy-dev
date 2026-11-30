@@ -59,6 +59,8 @@ pub struct RunOverrides {
     pub review_max_passes: Option<u32>,
     #[serde(default)]
     pub stages: RunStages,
+    #[serde(default)]
+    pub credentials_account_id: Option<Id>,
 }
 
 /// Optional pipeline stages of a run. The implementer always runs.
