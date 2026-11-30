@@ -1,11 +1,19 @@
 <script lang="ts">
-  import { ArrowUp, ChevronRight, FolderGit2, GitBranch, LoaderCircle, SlidersHorizontal } from "@lucide/svelte";
+  import {
+    ArrowUp,
+    ChevronRight,
+    FolderGit2,
+    GitBranch,
+    KeyRound,
+    LoaderCircle,
+    SlidersHorizontal,
+  } from "@lucide/svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { api } from "$lib/api";
   import RoleModelsEditor from "$lib/components/RoleModelsEditor.svelte";
   import { ROLE_LABEL, modKey, shortcut } from "$lib/format";
-  import { loadModels, repos, settings } from "$lib/stores.svelte";
+  import { hosts, loadModels, repos, settings } from "$lib/stores.svelte";
   import type { BranchList, Id, RoleModel, RunOverrides } from "$lib/types";
 
   type PromptKey = "planner" | "implementer" | "reviewer" | "prWriter";
@@ -27,9 +35,15 @@
   let textarea = $state<HTMLTextAreaElement>();
   let overrides = $state<RunOverrides>({
     roles: { planner: null, implementer: null, reviewer: null, prWriter: null },
-    prompts: { planner: null, implementer: null, reviewer: null, prWriter: null },
+    prompts: {
+      planner: null,
+      implementer: null,
+      reviewer: null,
+      prWriter: null,
+    },
     reviewMaxPasses: null,
     stages: { planner: true, reviewer: true, pullRequest: true },
+    credentialsAccountId: null,
   });
 
   const repo = $derived(repos.list.find((r) => r.id === repoId) ?? null);
@@ -41,7 +55,9 @@
   $effect(() => {
     if (repoId !== null || repos.list.length === 0) return;
     const fromQuery = Number(page.url.searchParams.get("repo"));
-    repoId = repos.list.some((r) => r.id === fromQuery) ? fromQuery : repos.list[0].id;
+    repoId = repos.list.some((r) => r.id === fromQuery)
+      ? fromQuery
+      : repos.list[0].id;
   });
 
   $effect(() => {
@@ -61,6 +77,11 @@
       .finally(() => (branchesLoading = false));
   });
 
+  $effect(() => {
+    if (overrides.credentialsAccountId !== null || hosts.list.length === 0) return;
+    overrides.credentialsAccountId = repo?.hostAccountId ?? hosts.list[0].id;
+  });
+
   // Auto-grow the prompt box with its content.
   $effect(() => {
     void prompt;
@@ -73,9 +94,16 @@
     const g = settings.value?.roles;
     const r = repo?.settings.roles;
     const pick = (k: PromptKey): RoleModel | null => r?.[k] ?? g?.[k] ?? null;
-    return { planner: pick("planner"), implementer: pick("implementer"), reviewer: pick("reviewer"), prWriter: pick("prWriter") };
+    return {
+      planner: pick("planner"),
+      implementer: pick("implementer"),
+      reviewer: pick("reviewer"),
+      prWriter: pick("prWriter"),
+    };
   });
-  const inheritedPasses = $derived(repo?.settings.reviewMaxPasses ?? settings.value?.reviewMaxPasses ?? null);
+  const inheritedPasses = $derived(
+    repo?.settings.reviewMaxPasses ?? settings.value?.reviewMaxPasses ?? null,
+  );
 
   const overrideCount = $derived(
     Object.values(overrides.roles).filter(Boolean).length +
@@ -85,7 +113,9 @@
       (title.trim() ? 1 : 0),
   );
 
-  const canCreate = $derived(!!repoId && !!baseBranch.trim() && !!prompt.trim() && !creating);
+  const canCreate = $derived(
+    !!repoId && !!baseBranch.trim() && !!prompt.trim() && !creating,
+  );
 
   async function create() {
     if (!repoId || !canCreate) return;
@@ -120,16 +150,27 @@
   {#if repos.loaded && repos.list.length === 0}
     <div class="intro">
       <h1>Add a repository first</h1>
-      <p class="dim">Runs work on one of your repositories. Add a local checkout or a remote to get started.</p>
-      <a href="/repos"><button class="primary"><FolderGit2 size={15} /> Go to Repos</button></a>
+      <p class="dim">
+        Runs work on one of your repositories. Add a local checkout or a remote
+        to get started.
+      </p>
+      <a href="/repos"
+        ><button class="primary"><FolderGit2 size={15} /> Go to Repos</button
+        ></a
+      >
     </div>
   {:else}
     <div class="intro">
       <h1>What should the agent build?</h1>
       {#if overrides.stages.planner}
-        <p class="dim">The planner starts right away — you review the plan before any code is written.</p>
+        <p class="dim">
+          The planner starts right away — you review the plan before any code is
+          written.
+        </p>
       {:else}
-        <p class="dim">The implementer starts right away — your prompt is the plan.</p>
+        <p class="dim">
+          The implementer starts right away — your prompt is the plan.
+        </p>
       {/if}
     </div>
 
@@ -143,7 +184,10 @@
         autofocus
         placeholder="Describe the change you want — the more context, the better the plan…"
       ></textarea>
-      <div class="bar">
+      <span class="faint small hint"><kbd>{modKey}</kbd> <kbd>↵</kbd></span>
+    </div>
+    <div class="bar">
+      <div class="controls">
         <label class="chip" title="Repository">
           <FolderGit2 size={14} />
           <select bind:value={repoId}>
@@ -153,11 +197,16 @@
           </select>
         </label>
         <label class="chip" title="Base branch">
-          {#if branchesLoading}<LoaderCircle size={14} class="spin" />{:else}<GitBranch size={14} />{/if}
+          {#if branchesLoading}<LoaderCircle
+              size={14}
+              class="spin"
+            />{:else}<GitBranch size={14} />{/if}
           {#if branches}
             <select bind:value={baseBranch} class="mono">
               {#each branches.branches as b (b)}
-                <option value={b}>{b}{b === branches.defaultBranch ? " (default)" : ""}</option>
+                <option value={b}
+                  >{b}{b === branches.defaultBranch ? " (default)" : ""}</option
+                >
               {/each}
             </select>
           {:else}
@@ -165,43 +214,87 @@
               type="text"
               class="mono"
               bind:value={baseBranch}
-              placeholder={branchesLoading ? "Loading…" : (repo?.defaultBranch ?? "main")}
+              placeholder={branchesLoading
+                ? "Loading…"
+                : (repo?.defaultBranch ?? "main")}
             />
           {/if}
         </label>
-        <button class="chip ghost-chip" class:on={showAdvanced} onclick={() => (showAdvanced = !showAdvanced)}>
+        {#if hosts.list.length > 1}
+          <label
+            class="chip"
+            title="Git account used by agents to clone private repos"
+          >
+            <KeyRound size={14} />
+            <select bind:value={overrides.credentialsAccountId}>
+              {#each hosts.list as a (a.id)}
+                <option value={a.id}>{a.label}</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
+        <button
+          class="chip ghost-chip"
+          class:on={showAdvanced}
+          onclick={() => (showAdvanced = !showAdvanced)}
+        >
           <SlidersHorizontal size={14} />
           Advanced
-          {#if overrideCount > 0}<span class="pill accent">{overrideCount}</span>{/if}
-        </button>
-        <span class="spacer"></span>
-        <span class="faint small hint"><kbd>{modKey}</kbd> <kbd>↵</kbd></span>
-        <button class="primary start" disabled={!canCreate} onclick={create} title="Start run ({shortcut("↵")})">
-          {#if creating}<LoaderCircle size={15} class="spin" />{:else}<ArrowUp size={15} strokeWidth={2.5} />{/if}
-          Start run
+          {#if overrideCount > 0}<span class="pill accent">{overrideCount}</span
+            >{/if}
         </button>
       </div>
+      <button
+        class="primary start"
+        disabled={!canCreate}
+        onclick={create}
+        title="Start run ({shortcut('↵')})"
+      >
+        {#if creating}<LoaderCircle size={15} class="spin" />{:else}<ArrowUp
+            size={15}
+            strokeWidth={2.5}
+          />{/if}
+        Start run
+      </button>
     </div>
-
     {#if showAdvanced}
       <div class="advanced fade-in">
         <label class="field">
           <span class="label">Title</span>
-          <input type="text" bind:value={title} placeholder="Derived from the prompt" />
+          <input
+            type="text"
+            bind:value={title}
+            placeholder="Derived from the prompt"
+          />
         </label>
         <div class="field">
           <span class="label">Stages</span>
           <div class="stages">
-            <label><input type="checkbox" bind:checked={overrides.stages.planner} /> Plan</label>
+            <label
+              ><input type="checkbox" bind:checked={overrides.stages.planner} />
+              Plan</label
+            >
             <label><input type="checkbox" checked disabled /> Implement</label>
-            <label><input type="checkbox" bind:checked={overrides.stages.reviewer} /> Review</label>
-            <label><input type="checkbox" bind:checked={overrides.stages.pullRequest} /> Pull request</label>
+            <label
+              ><input
+                type="checkbox"
+                bind:checked={overrides.stages.reviewer}
+              /> Review</label
+            >
+            <label
+              ><input
+                type="checkbox"
+                bind:checked={overrides.stages.pullRequest}
+              /> Pull request</label
+            >
           </div>
           {#if !overrides.stages.planner}
             <span class="dim small">Your prompt is used as the plan.</span>
           {/if}
           {#if !overrides.stages.pullRequest}
-            <span class="dim small">Approving the changes pushes the branch without opening a PR.</span>
+            <span class="dim small"
+              >Approving the changes pushes the branch without opening a PR.</span
+            >
           {/if}
         </div>
         <div class="field">
@@ -209,37 +302,43 @@
           <RoleModelsEditor bind:roles={overrides.roles} nullable {inherited} />
         </div>
         {#if overrides.stages.reviewer}
-        <label class="field passes">
-          <span class="label">Review max passes</span>
-          <input
-            type="number"
-            min="1"
-            value={overrides.reviewMaxPasses ?? ""}
-            oninput={(e) => {
-              const n = parseInt(e.currentTarget.value, 10);
-              overrides.reviewMaxPasses = Number.isFinite(n) ? n : null;
-            }}
-            placeholder={inheritedPasses ? `inherit (${inheritedPasses})` : "inherit"}
-          />
-        </label>
+          <label class="field passes">
+            <span class="label">Review max passes</span>
+            <input
+              type="number"
+              min="1"
+              value={overrides.reviewMaxPasses ?? ""}
+              oninput={(e) => {
+                const n = parseInt(e.currentTarget.value, 10);
+                overrides.reviewMaxPasses = Number.isFinite(n) ? n : null;
+              }}
+              placeholder={inheritedPasses
+                ? `inherit (${inheritedPasses})`
+                : "inherit"}
+            />
+          </label>
         {/if}
         <div class="field">
           <span class="label">System prompt overrides</span>
-          <span class="hint">Empty = inherit (repo file → repo prompt → global prompt).</span>
+          <span class="hint"
+            >Empty = inherit (repo file → repo prompt → global prompt).</span
+          >
           {#each PROMPT_KEYS as { key, label } (key)}
             <details class="prompt">
               <summary>
                 <ChevronRight size={13} class="chev" />
                 {label}
-                {#if overrides.prompts[key]?.trim()}<span class="pill accent">override</span>{/if}
+                {#if overrides.prompts[key]?.trim()}<span class="pill accent"
+                    >override</span
+                  >{/if}
               </summary>
               <textarea
                 class="code"
                 rows="8"
                 value={overrides.prompts[key] ?? ""}
-                oninput={(e) => (overrides.prompts[key] = e.currentTarget.value || null)}
-                placeholder="Inherit"
-              ></textarea>
+                oninput={(e) =>
+                  (overrides.prompts[key] = e.currentTarget.value || null)}
+                placeholder="Inherit"></textarea>
             </details>
           {/each}
         </div>
@@ -282,6 +381,8 @@
     margin: 0 0 8px;
   }
   .composer {
+    display: flex;
+    flex-direction: column;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-lg);
     background: var(--bg-elev);
@@ -308,11 +409,24 @@
   .composer textarea:focus {
     box-shadow: none;
   }
+  .composer .hint {
+    align-self: flex-end;
+    padding: 0 18px 10px;
+  }
   .bar {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 0 2px;
+  }
+  .controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
     gap: 6px;
-    padding: 8px 10px 10px;
+    flex: 1 1 auto;
+    min-width: 0;
   }
   .chip {
     display: inline-flex;

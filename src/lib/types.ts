@@ -147,6 +147,7 @@ export interface RunOverrides {
   prompts: RunPromptOverrides;
   reviewMaxPasses: number | null;
   stages: RunStages;
+  credentialsAccountId: Id | null;
 }
 
 export interface RunStages {

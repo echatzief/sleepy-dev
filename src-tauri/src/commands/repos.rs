@@ -139,9 +139,6 @@ impl AppState {
                         }
                         Some(a)
                     }
-                    // SSH remotes clone over the user's SSH keys; a host account is only needed to
-                    // open PRs and can be added later. HTTP(S) remotes need a token now.
-                    None if git::is_ssh_like(url) => None,
                     None => bail!("no host account for {}; add one first", parsed.host),
                 };
                 let auth = match &account {
@@ -209,7 +206,7 @@ impl AppState {
             None => None,
         };
         match (repo.kind, &account, repo.remote_url.as_deref()) {
-            (RepoKind::Remote, None, Some(url)) if !git::is_ssh_like(url) => {
+            (RepoKind::Remote, None, Some(_)) => {
                 bail!("this remote repo needs a host account")
             }
             (RepoKind::Remote, None, None) => bail!("remote repo has no URL"),

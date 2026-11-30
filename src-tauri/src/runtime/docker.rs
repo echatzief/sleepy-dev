@@ -22,7 +22,10 @@ use tokio::sync::oneshot;
 
 use super::image::{self, IMAGE_REPO_PREFIX, ImageSpec};
 use super::proxy::{self, RunNetwork};
-use super::{CONTAINER_ARTIFACTS, CONTAINER_PI_DIR, CONTAINER_WORKSPACE, LABEL_APP, LABEL_RUN};
+use super::{
+    CONTAINER_ARTIFACTS, CONTAINER_GIT_CREDENTIALS, CONTAINER_PI_DIR, CONTAINER_WORKSPACE,
+    LABEL_APP, LABEL_RUN,
+};
 use crate::pi::PiSession;
 use crate::types::{DockerStatus, ModelInfo, PruneReport};
 
@@ -55,6 +58,7 @@ pub struct AgentContainerSpec {
     pub workspace: PathBuf,
     pub artifacts_dir: PathBuf,
     pub pi_dir: PathBuf,
+    pub git_credentials: Option<PathBuf>,
     pub extra_mounts: Vec<Mount>,
     pub model: String,
     pub thinking: String,
@@ -318,6 +322,9 @@ impl Runtime {
                 .iter()
                 .map(|m| bind(&m.host, &m.container, m.read_only)),
         );
+        if let Some(cred) = &spec.git_credentials {
+            mounts.push(bind(cred, CONTAINER_GIT_CREDENTIALS, true));
+        }
 
         let proxy_url = &spec.network.proxy_url;
         let mut env = vec![
@@ -330,6 +337,17 @@ impl Runtime {
             "NODE_USE_ENV_PROXY=1".into(),
         ];
         env.extend(pi_env());
+
+        if spec.git_credentials.is_some() {
+            // Configure git's credential-store helper via env so every agent-run git command picks
+            // up the mounted token. `GIT_CONFIG_COUNT` is required for git to read the KEY/VALUE
+            // pair at all.
+            env.push("GIT_CONFIG_COUNT=1".into());
+            env.push("GIT_CONFIG_KEY_0=credential.helper".into());
+            env.push(format!(
+                "GIT_CONFIG_VALUE_0=store --file={CONTAINER_GIT_CREDENTIALS}"
+            ));
+        }
 
         let labels = HashMap::from([
             (LABEL_APP.to_owned(), "1".to_owned()),

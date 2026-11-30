@@ -165,19 +165,16 @@ pub async fn remove_worktree(repo: &Path, workspace: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The host-account token is never attached to SSH/`git://` remotes (web API only).
+/// Chooses the clone/fetch/push URL. With a host-account token we always use HTTPS, rewriting
+/// SSH/`git://` remotes to their HTTPS form so every operation authenticates with the PAT — SSH is
+/// never used. Without a token the URL is left untouched.
 fn transport<'a>(url: &str, auth: Option<&'a GitAuth>) -> (String, Option<&'a GitAuth>) {
-    match parse_remote_url(url) {
-        Some(u) if matches!(u.scheme, RemoteScheme::Ssh | RemoteScheme::Git) => {
-            (url.to_string(), None)
-        }
-        _ => match auth {
-            Some(_) => (
-                https_remote_url(url).unwrap_or_else(|_| url.to_string()),
-                auth,
-            ),
-            None => (url.to_string(), None),
-        },
+    match auth {
+        Some(a) => (
+            https_remote_url(url).unwrap_or_else(|_| url.to_string()),
+            Some(a),
+        ),
+        None => (url.to_string(), None),
     }
 }
 
@@ -185,7 +182,7 @@ pub fn is_ssh_like(url: &str) -> bool {
     parse_remote_url(url).is_some_and(|u| matches!(u.scheme, RemoteScheme::Ssh | RemoteScheme::Git))
 }
 
-/// `origin` is always left pointing at the plain `url` as given.
+/// `origin` is left pointing at the given `url`, or its HTTPS form for SSH inputs (we never use SSH).
 pub async fn clone_remote(
     url: &str,
     auth: Option<&GitAuth>,
@@ -213,9 +210,11 @@ pub async fn clone_remote(
         .run()
         .await
         .with_context(|| format!("cloning {url}"))?;
-    if fetch_url != url {
+    // Keep origin on an HTTPS URL our PAT auth can use; for SSH inputs that is the rewritten form.
+    let origin_url: &str = if is_ssh_like(url) { &fetch_url } else { url };
+    if origin_url != fetch_url.as_str() {
         Git::new(workspace)
-            .args(["remote", "set-url", "origin", url])
+            .args(["remote", "set-url", "origin", origin_url])
             .run()
             .await?;
     }

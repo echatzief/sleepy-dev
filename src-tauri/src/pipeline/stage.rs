@@ -255,6 +255,13 @@ impl Orchestrator {
                 workspace: workspace.clone(),
                 artifacts_dir: artifacts_dir.clone(),
                 pi_dir: pi_dir.clone(),
+                git_credentials: self
+                    .git_credentials(
+                        run.overrides.credentials_account_id,
+                        &rdir,
+                        ctx.stage_id,
+                    )
+                    .await?,
                 extra_mounts: git_mounts(&workspace, &rdir).await?,
                 model: model.model.clone(),
                 thinking: model.thinking.clone(),
@@ -330,6 +337,59 @@ impl Orchestrator {
         };
         self.persist(ctx, step, &job, collected).await?;
         Ok(Some(end_sha))
+    }
+
+    async fn git_credentials(
+        &self,
+        selected: Option<Id>,
+        rdir: &Path,
+        stage_id: Id,
+    ) -> Result<Option<PathBuf>> {
+        let mut accounts = self.db.list_host_accounts().await?;
+        // The run-selected account goes first so it claims its host in the per-host dedup below;
+        // the rest keep their stable `label, id` order (the sort is stable).
+        accounts.sort_by_key(|a| Some(a.id) != selected);
+        let mut lines = String::new();
+        let mut seen_hosts = std::collections::HashSet::new();
+        for account in accounts {
+            let Some(url) = git::parse_remote_url(&account.base_url) else {
+                continue;
+            };
+            let token = match super::host_token(account.id).await {
+                Ok(t) => t,
+                Err(e) => {
+                    tracing::warn!("agent credentials: no token for {}: {e:#}", account.label);
+                    continue;
+                }
+            };
+            let host = match url.port {
+                Some(p) => format!("{}:{p}", url.host),
+                None => url.host,
+            };
+            // One credential per host: git's store helper matches on host only, so extra lines for
+            // the same host would never be used.
+            if !seen_hosts.insert(host.clone()) {
+                continue;
+            }
+            lines.push_str(&format!(
+                "https://{}:{}@{host}\n",
+                enc(git::git_username(account.kind)),
+                enc(&token),
+            ));
+        }
+        if lines.is_empty() {
+            return Ok(None);
+        }
+        let dir = rdir.join("git-cred").join(stage_id.to_string());
+        std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+        let file = dir.join("credentials");
+        std::fs::write(&file, lines).with_context(|| format!("writing {}", file.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600));
+        }
+        Ok(Some(file))
     }
 
     async fn converse(
@@ -884,6 +944,20 @@ fn allowlist(settings: &GlobalSettings, repo: &Repo, config: &RepoConfig) -> Vec
 
 pub(crate) fn load_base_config(rdir: &Path) -> Result<RepoConfig> {
     repo_config::load(&rdir.join("base"))
+}
+
+/// Percent-encodes a credential component so it is safe inside a `.git-credentials` URL line.
+fn enc(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
 }
 
 async fn git_mounts(workspace: &Path, rdir: &Path) -> Result<Vec<Mount>> {
