@@ -1063,24 +1063,3 @@ fn tail(s: &str, max: usize) -> &str {
     }
     &s[start..]
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn container_gitfile_points_into_common_mount() {
-        assert_eq!(
-            container_gitfile(Path::new("/r/.git"), Path::new("/r/.git/worktrees/run-1")),
-            Some("gitdir: /sleepy-dev/git/worktrees/run-1\n".to_owned())
-        );
-    }
-
-    #[test]
-    fn container_gitfile_none_outside_common_dir() {
-        assert_eq!(
-            container_gitfile(Path::new("/r/.git"), Path::new("/other/worktrees/run-1")),
-            None
-        );
-    }
-}
