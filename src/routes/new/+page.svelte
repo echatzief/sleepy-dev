@@ -7,6 +7,7 @@
     KeyRound,
     LoaderCircle,
     SlidersHorizontal,
+    Tag,
   } from "@lucide/svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
@@ -14,7 +15,19 @@
   import RoleModelsEditor from "$lib/components/RoleModelsEditor.svelte";
   import { ROLE_LABEL, modKey, shortcut } from "$lib/format";
   import { hosts, loadModels, repos, settings } from "$lib/stores.svelte";
-  import type { BranchList, Id, RoleModel, RunOverrides } from "$lib/types";
+  import type {
+    BranchList,
+    ChangeType,
+    Id,
+    RoleModel,
+    RunOverrides,
+  } from "$lib/types";
+
+  const CHANGE_TYPES: { value: ChangeType; label: string }[] = [
+    { value: "feature", label: "Feature" },
+    { value: "bug", label: "Bug" },
+    { value: "tc", label: "Tech core" },
+  ];
 
   type PromptKey = "planner" | "implementer" | "reviewer" | "prWriter";
   const PROMPT_KEYS: { key: PromptKey; label: string }[] = [
@@ -28,6 +41,7 @@
   let branches = $state<BranchList | null>(null);
   let branchesLoading = $state(false);
   let baseBranch = $state("");
+  let changeType = $state<ChangeType>("feature");
   let title = $state("");
   let prompt = $state("");
   let showAdvanced = $state(false);
@@ -130,6 +144,7 @@
         prompt: prompt.trim(),
         title: title.trim() || null,
         baseBranch: baseBranch.trim(),
+        changeType,
         overrides: o,
       });
       void goto(`/runs/${run.id}`);
@@ -193,6 +208,14 @@
           <select bind:value={repoId}>
             {#each repos.list as r (r.id)}
               <option value={r.id}>{r.name}</option>
+            {/each}
+          </select>
+        </label>
+        <label class="chip" title="Change type (branch prefix)">
+          <Tag size={14} />
+          <select bind:value={changeType}>
+            {#each CHANGE_TYPES as t (t.value)}
+              <option value={t.value}>{t.label}</option>
             {/each}
           </select>
         </label>

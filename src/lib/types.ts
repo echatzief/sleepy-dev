@@ -161,6 +161,7 @@ export interface CreateRunInput {
   prompt: string;
   title: string | null;
   baseBranch: string;
+  changeType: ChangeType;
   overrides: RunOverrides;
 }
 

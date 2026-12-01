@@ -98,6 +98,8 @@ pub struct CreateRunInput {
     pub prompt: String,
     pub title: Option<String>,
     pub base_branch: String,
+    #[serde(default)]
+    pub change_type: ChangeType,
     pub overrides: RunOverrides,
 }
 

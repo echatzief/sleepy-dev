@@ -213,7 +213,7 @@ impl Orchestrator {
             .as_deref()
             .filter(|p| !p.trim().is_empty())
             .unwrap_or(&settings.branch_pattern);
-        let change_type = ChangeType::default();
+        let change_type = input.change_type;
         let branch = rules::branch_name(
             pattern,
             &id,
